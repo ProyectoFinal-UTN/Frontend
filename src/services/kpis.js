@@ -93,8 +93,11 @@ export const VENTANA_POR_DEFECTO = 30;
  * usuario final en `{ error }`: 400 si `dias` no es un entero positivo, si
  * llegan `dias` y el rango juntos, si falta uno de los dos extremos, si una
  * fecha no es ISO 8601 con zona, si `desde` es posterior a `hasta` o si el
- * rango abarca más de 366 días; 401 sin sesión; 403 si al rol le falta
- * `kpi.read` (el empleado no lo tiene).
+ * rango abarca más de 366 días; 401 sin sesión; 403 si al rol le falta el
+ * permiso de KPIs: el backend lo declara como `kpi: ["read"]` y el Frontend lo
+ * consulta con `puede("kpi", "read")` —recurso y acción, no un string con
+ * punto ni con dos puntos—. Lo tienen el propietario y el gerente; el empleado
+ * no.
  *
  * El 403 se evalúa ANTES que el período: un empleado con fechas mal recibe 403
  * igual. Un 400 nunca es un problema de permisos ni al revés.
