@@ -17,6 +17,7 @@ import {
   diasEntre,
   diasPedidos,
   esDia,
+  esElRangoPedido,
   etiquetaDeRespuesta,
   parametrosDePeriodo,
   periodoListo,
@@ -587,5 +588,56 @@ describe("agruparSerie", () => {
     const { barras } = agruparSerie(serie("2026-03-18", 63));
     expect(barras[0].fecha).toBe("2026-03-18");
     expect(barras[0].etiqueta).toBe("18/03–22/03");
+  });
+});
+
+describe("esElRangoPedido", () => {
+  // Vivía en `SeccionKpis.jsx` (HU-23) y se movió acá en HU-24, donde el
+  // drill-down necesita exactamente la misma comprobación. Es el cinturón que
+  // reconoce por el CUERPO una respuesta que no es la del rango pedido.
+
+  test("el mismo instante en otra representación es el mismo rango", () => {
+    // El backend devuelve los extremos como se los mandaron, pero
+    // serializados en UTC con `Z`. Comparar texto daría falso.
+    const pedido = {
+      desde: "2026-03-01T00:00:00.000-03:00",
+      hasta: "2026-03-31T23:59:59.000-03:00",
+    };
+    const respuesta = {
+      desde: "2026-03-01T03:00:00.000Z",
+      hasta: "2026-04-01T02:59:59.000Z",
+    };
+
+    expect(esElRangoPedido(pedido, respuesta)).toBe(true);
+    // Y como texto NO son iguales: es justo por eso que se comparan instantes.
+    expect(pedido.desde).not.toBe(respuesta.desde);
+  });
+
+  test("otro rango es otro rango", () => {
+    const pedido = {
+      desde: "2026-03-01T00:00:00.000-03:00",
+      hasta: "2026-03-31T23:59:59.000-03:00",
+    };
+
+    expect(
+      esElRangoPedido(pedido, {
+        desde: "2026-01-01T03:00:00.000Z",
+        hasta: "2026-02-01T02:59:59.000Z",
+      }),
+    ).toBe(false);
+  });
+
+  test("un extremo distinto alcanza para que no sea el pedido", () => {
+    const pedido = {
+      desde: "2026-03-01T00:00:00.000-03:00",
+      hasta: "2026-03-31T23:59:59.000-03:00",
+    };
+
+    expect(
+      esElRangoPedido(pedido, {
+        desde: "2026-03-01T03:00:00.000Z",
+        hasta: "2026-03-15T02:59:59.000Z",
+      }),
+    ).toBe(false);
   });
 });
