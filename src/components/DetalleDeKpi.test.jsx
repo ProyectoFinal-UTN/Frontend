@@ -425,6 +425,30 @@ describe("totales", () => {
     ).not.toBeInTheDocument();
   });
 
+  test("los tres números de rotación, con sus testids", async () => {
+    obtenerDetalleDeKpi.mockResolvedValue(rotacion());
+    renderizar({ indicador: "rotacion" });
+    await esperarCarga();
+
+    expect(valor("kpi-detalle-total-ventas").textContent).toBe("5");
+    expect(valor("kpi-detalle-total-unidades-vendidas").textContent).toBe("15");
+    expect(valor("kpi-detalle-total-productos").textContent).toBe("1");
+    expect(valor("kpi-detalle-total-ventas")).toHaveAttribute(
+      "aria-label",
+      "Ventas: 5",
+    );
+  });
+
+  test("los tres números de compras, con sus testids", async () => {
+    obtenerDetalleDeKpi.mockResolvedValue(compras());
+    renderizar({ indicador: "comprasPorProveedor" });
+    await esperarCarga();
+
+    expect(valor("kpi-detalle-total-compras").textContent).toBe("3");
+    expect(valor("kpi-detalle-total-unidades").textContent).toBe("90");
+    expect(valor("kpi-detalle-total-proveedores").textContent).toBe("1");
+  });
+
   test("no hay ni un signo de pesos en toda la pantalla", async () => {
     renderizar();
     await esperarCarga();
