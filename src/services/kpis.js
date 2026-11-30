@@ -124,3 +124,123 @@ export function obtenerKpis({ dias, desde, hasta } = {}) {
 
   return apiFetch(`/kpis${consulta ? `?${consulta}` : ""}`);
 }
+
+/* ---------------------------------------------------------------------------
+ * Detalle de un indicador (HU-24, SCRUM-147)
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Los tres indicadores que se pueden ampliar.
+ *
+ * Son LITERALMENTE las claves de los bloques de `GET /api/kpis`, y el backend
+ * las usa igual en la ruta. Que sean el mismo string es lo que deja mapear
+ * bloque → drill-down sin una tabla de traducción en el medio, que es justo
+ * donde los nombres se despegan.
+ */
+export const INDICADORES = Object.freeze([
+  "stock",
+  "rotacion",
+  "comprasPorProveedor",
+]);
+
+/** Los tres cubos excluyentes de `stock`, con los nombres del panel. */
+export const ESTADOS_DE_STOCK = Object.freeze([
+  "sinStock",
+  "bajoUmbral",
+  "normal",
+]);
+
+/**
+ * Las filas por página del detalle. Es también el default del backend, así que
+ * no viaja en la URL.
+ *
+ * No hay control de "filas por página" en la pantalla, a propósito: el tope del
+ * backend es 200 y recorta en silencio, así que un selector no podría llegar a
+ * provocar el recorte y el aviso sería inalcanzable. La protección real es otra
+ * y está en el componente: todo el conteo sale de `paginacion.limite` de la
+ * RESPUESTA y nunca de este valor.
+ */
+export const LIMITE_DETALLE = 50;
+
+/**
+ * El desglose de un indicador: las filas que forman cada número del panel.
+ *
+ * Un solo endpoint para los tres, con el indicador en la ruta.
+ *
+ * El período se pide igual que en `obtenerKpis` —`{ dias }` o
+ * `{ desde, hasta }`, nunca los dos— y lo resuelve el mismo
+ * `parametrosDePeriodo`. Los dos endpoints comparten la validación en el
+ * backend, así que los mensajes de error de período son EXACTAMENTE los mismos
+ * y el manejo de HU-23 sirve tal cual.
+ *
+ * `estado`, `sinVentas` y `ubicacionId` SOLO aplican a `stock`: mandarlos a
+ * otro indicador es un 400, porque aceptar un filtro y después ignorarlo es
+ * peor que no aceptarlo.
+ *
+ * Cosas del contrato que conviene no redescubrir:
+ *
+ * - `alcance` es `"actual"` en `stock` y `"periodo"` en los otros dos. El
+ *   detalle de stock NO sigue al período: los cubos y el eje de ubicación son
+ *   el estado de hoy. El único filtro suyo que responde al período es
+ *   `sinVentas`.
+ * - `total` son los números del KPI completo y NO dependen de los filtros, así
+ *   que reconcilian contra el bloque del panel. `paginacion.total` es el
+ *   conjunto ya filtrado, y reconcilia contra el contador que se clickeó.
+ * - `totalPaginas` es 0 con 0 filas, no 1.
+ * - `total.ubicacion` tiene TRES estados: ausente sin filtro, el objeto con una
+ *   ubicación propia, y `null` con una de otro comercio (que da 200 vacío y no
+ *   403: un 403 confirmaría que esa ubicación existe).
+ * - `total.montos` es `null` siempre. No hay precios ni costos en el modelo.
+ * - `generadoEn` es el instante de ESTE cálculo y cambia en cada pedido: no
+ *   sirve como clave de caché ni para saber si algo cambió, sólo para comparar
+ *   contra el panel.
+ * - `limite` y `dias` se RECORTAN en silencio (200); un rango de más de 366
+ *   días se RECHAZA con 400.
+ *
+ * @param {"stock"|"rotacion"|"comprasPorProveedor"} indicador
+ * @param {{
+ *   dias?: number, desde?: string, hasta?: string,
+ *   pagina?: number, estado?: string, sinVentas?: boolean, ubicacionId?: string
+ * }} [filtros]
+ */
+export function obtenerDetalleDeKpi(
+  indicador,
+  { dias, desde, hasta, pagina, estado, sinVentas, ubicacionId } = {},
+) {
+  const parametros = new URLSearchParams();
+
+  // Igual que en `obtenerKpis`: el default no viaja y las dos vías del período
+  // son excluyentes. `else if` y no un segundo `if`, que es el otro 400.
+  if (Number.isInteger(dias) && dias > 0 && dias !== VENTANA_POR_DEFECTO) {
+    parametros.set("dias", String(dias));
+  } else if (desde && hasta) {
+    parametros.set("desde", desde);
+    parametros.set("hasta", hasta);
+  }
+
+  // La página 1 no viaja, como en el historial de compras de HU-21: la URL
+  // queda limpia y el backend aplica el mismo valor.
+  if (Number.isInteger(pagina) && pagina > 1) {
+    parametros.set("pagina", String(pagina));
+  }
+
+  if (estado) {
+    parametros.set("estado", estado);
+  }
+
+  // El único valor que acepta es "true". `false` no viaja: mandar
+  // `sinVentas=false` es un 400, no "sin filtro".
+  if (sinVentas) {
+    parametros.set("sinVentas", "true");
+  }
+
+  if (ubicacionId) {
+    parametros.set("ubicacionId", ubicacionId);
+  }
+
+  const consulta = parametros.toString();
+
+  return apiFetch(
+    `/kpis/${indicador}/detalle${consulta ? `?${consulta}` : ""}`,
+  );
+}

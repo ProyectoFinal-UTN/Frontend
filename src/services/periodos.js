@@ -190,6 +190,30 @@ export function claveDePeriodo(periodo) {
 }
 
 /**
+ * Si la respuesta es la del rango que se pidió.
+ *
+ * El backend devuelve los extremos del rango tal como se los mandaron, pero
+ * serializados en UTC con `Z`: `2026-03-01T00:00:00.000-03:00` vuelve como
+ * `2026-03-01T03:00:00.000Z`. Es el mismo instante en otra representación, así
+ * que se comparan como instantes y no como texto.
+ *
+ * Es el cinturón sobre el contador de pedidos: reconoce por el CUERPO una
+ * respuesta que no es la del período seleccionado. Vivía en `SeccionKpis.jsx`
+ * (HU-23) y se movió acá en HU-24, donde el drill-down necesita exactamente la
+ * misma comprobación y duplicarla dejaría dos definiciones de "es mi rango".
+ *
+ * Sólo sirve en la vía del rango. En la vía móvil no se puede comparar nada:
+ * `periodo.hasta` es el instante del pedido y `periodo.dias` difiere
+ * legítimamente del pedido cuando el backend recorta a `TOPE_MOVIL_DIAS`.
+ */
+export function esElRangoPedido(parametros, periodo) {
+  return (
+    new Date(parametros.desde).getTime() === new Date(periodo.desde).getTime() &&
+    new Date(parametros.hasta).getTime() === new Date(periodo.hasta).getTime()
+  );
+}
+
+/**
  * Si el período está completo como para pedirlo.
  *
  * Un rango a medio escribir no es un error: mientras falte una de las dos
