@@ -842,6 +842,29 @@ function FiltrosDeStock({
 function Cuerpo({ indicador, resultado, filtros, pagina, irAPagina }) {
   const { items, paginacion, total } = resultado;
 
+  // Por qué este vacío SÍ se construye, siendo igual de inalcanzable que el
+  // cartel de "estado + sinVentas" que el docblock de `Totales` decide NO
+  // construir.
+  //
+  // Inalcanzable lo es: el `<select>` se llena sólo con `panel.porUbicacion`,
+  // o sea las ubicaciones del propio comercio, así que desde la pantalla no
+  // hay forma de elegir una ajena. Y tampoco lo alcanza el E2E inyectando
+  // `ubicacionId` con `page.route`, porque el filtro sale del estado de este
+  // componente y no de la URL: la inyección cae en el vacío común. Hoy sólo lo
+  // cubren los unitarios, que pueden fabricar la respuesta.
+  //
+  // La diferencia con el otro caso no es de grado. Acá el backend tiene una
+  // conducta PROPIA y semánticamente distinta: para una ubicación de otro
+  // comercio devuelve 200 con `items: []` y `total.ubicacion: null`,
+  // deliberadamente NO un 403, porque un 403 confirmaría que esa ubicación
+  // existe. Fundirlo con el vacío común le diría al usuario "no hay nada acá"
+  // cuando la verdad es "esa ubicación no es tuya", que es otra cosa y tiene
+  // otra salida.
+  //
+  // En el caso de los filtros combinados el backend no tiene ninguna conducta
+  // propia: es sólo un conjunto más angosto, y ahí la resolución correcta era
+  // no mostrar un "de N" que mentiría. Por eso uno se construye y el otro no.
+  //
   // Los TRES estados, no dos: `ubicacion` AUSENTE es "no se filtró" (o una
   // respuesta anterior todavía en pantalla), `null` es "de otro comercio" y el
   // objeto es la ubicación propia. `!total.ubicacion` aplastaría los dos
