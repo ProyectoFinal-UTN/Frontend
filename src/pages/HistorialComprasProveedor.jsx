@@ -562,12 +562,25 @@ export default function HistorialComprasProveedor() {
                   data-testid="historial-compras-paginacion"
                   className="mt-6 flex flex-col items-center gap-3"
                 >
+                  {/*
+                    Los controles se mueven con `filtros.pagina` —lo que se
+                    PIDIÓ, que acá es el estado de la URL— y no con
+                    `paginacion.pagina` —lo que volvió—. Mientras un cambio de
+                    página está en vuelo las dos difieren, y con la segunda los
+                    botones mienten: "Siguiente" vuelve a pedir la página que ya
+                    se está pidiendo, y en la última página sigue habilitado
+                    porque la respuesta vieja dice que todavía queda una.
+                    `totalPaginas` sí sale de la respuesta: no depende de qué
+                    página se esté mirando.
+
+                    Es el mismo criterio que `SeccionAlertas` y `DetalleDeKpi`.
+                  */}
                   <div className="flex w-full items-center justify-between gap-3">
                     <button
                       type="button"
                       data-testid="pagina-anterior"
-                      onClick={() => irAPagina(paginacion.pagina - 1)}
-                      disabled={paginacion.pagina <= 1}
+                      onClick={() => irAPagina(filtros.pagina - 1)}
+                      disabled={filtros.pagina <= 1}
                       className={CLASES_BOTON_SECUNDARIO}
                     >
                       ← Anterior
@@ -576,13 +589,13 @@ export default function HistorialComprasProveedor() {
                       data-testid="pagina-actual"
                       className="text-sm tabular-nums text-(--color-texto-apagado)"
                     >
-                      Página {paginacion.pagina} de {paginacion.totalPaginas}
+                      Página {filtros.pagina} de {paginacion.totalPaginas}
                     </span>
                     <button
                       type="button"
                       data-testid="pagina-siguiente"
-                      onClick={() => irAPagina(paginacion.pagina + 1)}
-                      disabled={paginacion.pagina >= paginacion.totalPaginas}
+                      onClick={() => irAPagina(filtros.pagina + 1)}
+                      disabled={filtros.pagina >= paginacion.totalPaginas}
                       className={CLASES_BOTON_SECUNDARIO}
                     >
                       Siguiente →

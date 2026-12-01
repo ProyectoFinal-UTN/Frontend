@@ -43,6 +43,7 @@ vi.mock("../services/alertas", async (original) => ({
 vi.mock("../services/kpis", async (original) => ({
   ...(await original()),
   obtenerKpis: vi.fn(),
+  obtenerDetalleDeKpi: vi.fn(),
 }));
 
 // Recharts necesita medir el contenedor (ResizeObserver), que jsdom no tiene.
@@ -50,7 +51,7 @@ vi.mock("../services/kpis", async (original) => ({
 vi.mock("../components/GraficoKpi", () => ({ default: () => null }));
 
 const { useAuth } = await import("../hooks/useAuth");
-const { obtenerKpis } = await import("../services/kpis");
+const { obtenerKpis, obtenerDetalleDeKpi } = await import("../services/kpis");
 const { obtenerConfiguracion } = await import("../services/configuracion");
 const { obtenerProductos } = await import("../services/productos");
 const { obtenerHistorial } = await import("../services/movimientos");
@@ -136,7 +137,50 @@ beforeEach(() => {
   });
   obtenerAlertas.mockResolvedValue(alertas());
   obtenerKpis.mockResolvedValue(kpisVacios());
+  obtenerDetalleDeKpi.mockResolvedValue(detalleDeStock());
+
+  // jsdom no implementa `scrollIntoView`, que el detalle usa al abrirse.
+  Element.prototype.scrollIntoView = vi.fn();
 });
+
+/** Una respuesta de `GET /api/kpis/stock/detalle` con una sola fila. */
+function detalleDeStock(overrides = {}) {
+  return {
+    indicador: "stock",
+    generadoEn: "2026-11-22T13:01:00.000Z",
+    periodo: {
+      dias: 30,
+      desde: "2026-10-24T03:00:00.000Z",
+      hasta: "2026-11-22T13:01:00.000Z",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+    },
+    alcance: "actual",
+    total: {
+      productos: 1,
+      unidades: 0,
+      sinStock: 1,
+      bajoUmbral: 0,
+      normal: 0,
+      productosSinVentas: 0,
+    },
+    items: [
+      {
+        producto: {
+          id: "p1",
+          nombre: "Yerba 1kg",
+          categoria: "Almacén",
+          unidadMedida: "unidad",
+          activo: true,
+        },
+        cantidad: 0,
+        umbral: 10,
+        estado: "sinStock",
+      },
+    ],
+    paginacion: { pagina: 1, limite: 50, total: 1, totalPaginas: 1 },
+    ...overrides,
+  };
+}
 
 /** Una respuesta de `GET /api/kpis` sin actividad. */
 function kpisVacios() {
@@ -150,14 +194,14 @@ function kpisVacios() {
 }
 
 describe("KPIs (HU-22)", () => {
-  test("con `kpi.read`, la sección está y se pide al entrar", async () => {
+  test("con el permiso de KPIs, la sección está y se pide al entrar", async () => {
     renderizar();
 
     expect(await screen.findByTestId("kpis")).toBeInTheDocument();
     expect(obtenerKpis).toHaveBeenCalled();
   });
 
-  test("el empleado, que no tiene `kpi.read`, no la ve NI la pide", async () => {
+  test("el empleado, que no tiene el permiso de KPIs, no la ve NI la pide", async () => {
     obtenerConfiguracion.mockResolvedValue(configuracionDe("empleado"));
 
     renderizar();
@@ -476,5 +520,182 @@ describe("Contrato con la navegación", () => {
         expect(nombre.toLowerCase()).not.toContain(deLaNavegacion.toLowerCase());
       }
     }
+  });
+});
+
+describe("el drill-down de los KPIs (HU-24)", () => {
+  const abrir = async (usuario, testId = "kpi-sin-stock") => {
+    await screen.findByTestId("kpis");
+    await waitFor(() =>
+      expect(screen.getByTestId("kpis")).toHaveAttribute("aria-busy", "false"),
+    );
+    await usuario.click(screen.getByTestId(testId));
+    return waitFor(() =>
+      expect(screen.getByTestId("kpi-detalle")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      ),
+    );
+  };
+
+  test("el detalle no está hasta que se toca un contador", async () => {
+    const usuario = userEvent.setup();
+    renderizar();
+
+    await screen.findByTestId("kpis");
+    expect(screen.queryByTestId("kpi-detalle")).not.toBeInTheDocument();
+    expect(obtenerDetalleDeKpi).not.toHaveBeenCalled();
+
+    await abrir(usuario);
+
+    expect(screen.getByTestId("kpi-detalle")).toHaveAttribute(
+      "data-indicador",
+      "stock",
+    );
+    expect(obtenerDetalleDeKpi).toHaveBeenCalledWith("stock", {
+      dias: 30,
+      pagina: 1,
+      estado: "sinStock",
+      sinVentas: false,
+      ubicacionId: undefined,
+    });
+  });
+
+  test("el panel NO se desmonta: sigue en pantalla con el detalle abierto", async () => {
+    // Si el detalle reemplazara al panel, `SeccionKpis` perdería su estado de
+    // período y al volver el selector quedaría en el default.
+    const usuario = userEvent.setup();
+    renderizar();
+    await abrir(usuario);
+
+    expect(screen.getByTestId("kpis")).toBeInTheDocument();
+    expect(screen.getByTestId("kpis-selector")).toBeInTheDocument();
+  });
+
+  test("cambiar el período en el panel repide el detalle con el período nuevo", async () => {
+    // Es el gancho `alCambiarPeriodo` de HU-23 haciendo lo que fue puesto a
+    // hacer: un solo selector para los dos.
+    const usuario = userEvent.setup();
+    renderizar();
+    await abrir(usuario);
+
+    expect(obtenerDetalleDeKpi.mock.calls.at(-1)[1]).toMatchObject({ dias: 30 });
+
+    await usuario.click(screen.getByTestId("periodo-7"));
+    await waitFor(() =>
+      expect(obtenerDetalleDeKpi.mock.calls.at(-1)[1]).toMatchObject({
+        dias: 7,
+      }),
+    );
+  });
+
+  test("volver al dashboard cierra el detalle y el período del panel queda intacto", async () => {
+    const usuario = userEvent.setup();
+    renderizar();
+
+    await screen.findByTestId("kpis");
+    await waitFor(() =>
+      expect(screen.getByTestId("kpis")).toHaveAttribute("aria-busy", "false"),
+    );
+
+    await usuario.click(screen.getByTestId("periodo-7"));
+    await waitFor(() =>
+      expect(screen.getByTestId("periodo-7")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
+    );
+
+    await usuario.click(screen.getByTestId("kpi-sin-stock"));
+    await waitFor(() =>
+      expect(screen.getByTestId("kpi-detalle")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      ),
+    );
+
+    await usuario.click(screen.getByTestId("kpi-detalle-volver"));
+
+    expect(screen.queryByTestId("kpi-detalle")).not.toBeInTheDocument();
+    // El período elegido sobrevive, que es la razón de no desmontar el panel.
+    expect(screen.getByTestId("periodo-7")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  test("tocar otro contador reemplaza el detalle y resetea sus filtros", async () => {
+    // La `key` del detalle lleva el indicador y los filtros, así que un
+    // disparador distinto lo REMONTA: el estado arranca limpio sin
+    // sincronizar props con estado dentro de un efecto.
+    const usuario = userEvent.setup();
+    renderizar();
+    await abrir(usuario, "kpi-sin-stock");
+
+    expect(screen.getByTestId("kpi-detalle-estado-sin-stock")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await usuario.click(screen.getByTestId("kpi-bajo-umbral"));
+    await waitFor(() =>
+      expect(obtenerDetalleDeKpi.mock.calls.at(-1)[1]).toMatchObject({
+        estado: "bajoUmbral",
+      }),
+    );
+
+    expect(screen.getByTestId("kpi-detalle-estado-bajo-umbral")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("kpi-detalle-estado-sin-stock")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  test("«Sin ventas», que está en rotación, abre el detalle de stock", async () => {
+    const usuario = userEvent.setup();
+    renderizar();
+    await abrir(usuario, "kpi-sin-ventas");
+
+    expect(screen.getByTestId("kpi-detalle")).toHaveAttribute(
+      "data-indicador",
+      "stock",
+    );
+    expect(obtenerDetalleDeKpi.mock.calls.at(-1)[1]).toMatchObject({
+      sinVentas: true,
+    });
+  });
+
+  test("el botón de refrescar el panel vuelve a pedir los KPIs", async () => {
+    const usuario = userEvent.setup();
+    // El detalle trae otro número y una foto posterior: ahí se ofrece
+    // refrescar en vez de dejar dos cifras distintas de lo mismo.
+    obtenerDetalleDeKpi.mockResolvedValue(
+      detalleDeStock({
+        total: { ...detalleDeStock().total, sinStock: 7 },
+      }),
+    );
+    renderizar();
+    await abrir(usuario);
+
+    expect(obtenerKpis).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("kpi-detalle-desfasaje")).toBeInTheDocument();
+
+    await usuario.click(screen.getByTestId("kpi-detalle-refrescar-panel"));
+
+    await waitFor(() => expect(obtenerKpis).toHaveBeenCalledTimes(2));
+  });
+
+  test("el empleado no ve el panel ni puede llegar al detalle", async () => {
+    obtenerConfiguracion.mockResolvedValue(configuracionDe("empleado"));
+    renderizar();
+
+    await screen.findByTestId("alertas");
+
+    expect(screen.queryByTestId("kpis")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("kpi-detalle")).not.toBeInTheDocument();
+    expect(obtenerDetalleDeKpi).not.toHaveBeenCalled();
   });
 });
