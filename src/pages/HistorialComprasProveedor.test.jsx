@@ -529,6 +529,88 @@ describe("Paginación", () => {
       pagina: 2,
     });
   });
+
+  test("los controles se mueven con la página PEDIDA, no con la que volvió", async () => {
+    // El bug: los botones leían `paginacion.pagina` —lo que volvió— así que
+    // tocar "Siguiente" con el pedido en vuelo volvía a pedir la página que ya
+    // se estaba pidiendo, en vez de avanzar. Mientras la respuesta no llega,
+    // la página pedida y la devuelta difieren, y es justo ahí donde la
+    // distinción importa.
+    obtenerHistorialDeCompras.mockResolvedValue(
+      respuesta({
+        paginacion: { pagina: 1, limite: 50, total: 120, totalPaginas: 3 },
+      }),
+    );
+
+    renderizar();
+    await esperarCarga();
+
+    // El pedido de la página 2 queda colgado a propósito.
+    let resolver;
+    obtenerHistorialDeCompras.mockReturnValue(
+      new Promise((cumplir) => {
+        resolver = cumplir;
+      }),
+    );
+
+    await userEvent.click(screen.getByTestId("pagina-siguiente"));
+    await waitFor(() => expect(url()).toMatch(/pagina=2/));
+
+    // En vuelo: el indicador ya muestra la página pedida, no la que volvió, y
+    // "Anterior" se habilita sin esperar la respuesta.
+    expect(screen.getByTestId("pagina-actual")).toHaveTextContent(
+      "Página 2 de 3",
+    );
+    expect(screen.getByTestId("pagina-anterior")).toBeEnabled();
+
+    // El segundo clic, con el primer pedido TODAVÍA en vuelo, tiene que
+    // avanzar a la 3. Con el bug calculaba `paginacion.pagina + 1` = 2 y
+    // volvía a pedir la página que ya estaba en la URL.
+    await userEvent.click(screen.getByTestId("pagina-siguiente"));
+
+    await waitFor(() => expect(url()).toMatch(/pagina=3/));
+    expect(ultimosFiltros().pagina).toBe(3);
+
+    resolver(
+      respuesta({
+        paginacion: { pagina: 3, limite: 50, total: 120, totalPaginas: 3 },
+      }),
+    );
+  });
+
+  test("en la última página «Siguiente» queda deshabilitado sin esperar la respuesta", async () => {
+    // El otro síntoma del mismo bug: con la respuesta vieja diciendo que
+    // todavía queda una página, "Siguiente" seguía habilitado en la última.
+    obtenerHistorialDeCompras.mockResolvedValue(
+      respuesta({
+        paginacion: { pagina: 1, limite: 50, total: 120, totalPaginas: 3 },
+      }),
+    );
+
+    renderizar("/proveedores/v1/compras?pagina=2");
+    await esperarCarga();
+
+    let resolver;
+    obtenerHistorialDeCompras.mockReturnValue(
+      new Promise((cumplir) => {
+        resolver = cumplir;
+      }),
+    );
+
+    await userEvent.click(screen.getByTestId("pagina-siguiente"));
+    await waitFor(() => expect(url()).toMatch(/pagina=3/));
+
+    expect(screen.getByTestId("pagina-actual")).toHaveTextContent(
+      "Página 3 de 3",
+    );
+    expect(screen.getByTestId("pagina-siguiente")).toBeDisabled();
+
+    resolver(
+      respuesta({
+        paginacion: { pagina: 3, limite: 50, total: 120, totalPaginas: 3 },
+      }),
+    );
+  });
 });
 
 describe("Período", () => {
