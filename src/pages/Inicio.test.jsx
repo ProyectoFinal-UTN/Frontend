@@ -150,14 +150,14 @@ function kpisVacios() {
 }
 
 describe("KPIs (HU-22)", () => {
-  test("con `kpi.read`, la sección está y se pide al entrar", async () => {
+  test("con el permiso de KPIs, la sección está y se pide al entrar", async () => {
     renderizar();
 
     expect(await screen.findByTestId("kpis")).toBeInTheDocument();
     expect(obtenerKpis).toHaveBeenCalled();
   });
 
-  test("el empleado, que no tiene `kpi.read`, no la ve NI la pide", async () => {
+  test("el empleado, que no tiene el permiso de KPIs, no la ve NI la pide", async () => {
     obtenerConfiguracion.mockResolvedValue(configuracionDe("empleado"));
 
     renderizar();

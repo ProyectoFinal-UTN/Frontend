@@ -115,9 +115,10 @@ export default function Inicio() {
 
       {/*
         Los KPIs de HU-22, debajo del resumen que ven todos. Mismo gate que el
-        resto: por ACCIÓN y no por rol. Hoy `kpi.read` lo tienen el propietario
-        y el gerente; el empleado no monta la sección y no dispara un 403 en
-        cada carga de Inicio.
+        resto: por ACCIÓN y no por rol, que es lo que expresan los dos
+        argumentos de `puede("kpi", "read")`. Hoy ese permiso lo tienen el
+        propietario y el gerente; el empleado no monta la sección y no dispara
+        un 403 en cada carga de Inicio.
       */}
       {resuelto && puede("kpi", "read") && <SeccionKpis />}
 
