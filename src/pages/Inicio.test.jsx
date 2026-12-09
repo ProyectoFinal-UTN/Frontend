@@ -35,11 +35,75 @@ vi.mock("../services/asistente", async (original) => ({
   obtenerRecomendaciones: vi.fn(),
 }));
 
+vi.mock("../services/alertas", async (original) => ({
+  ...(await original()),
+  obtenerAlertas: vi.fn(),
+}));
+
+vi.mock("../services/kpis", async (original) => ({
+  ...(await original()),
+  obtenerKpis: vi.fn(),
+  obtenerDetalleDeKpi: vi.fn(),
+}));
+
+// Recharts necesita medir el contenedor (ResizeObserver), que jsdom no tiene.
+// Los gráficos tienen su propio test; acá alcanza con que la sección exista.
+vi.mock("../components/GraficoKpi", () => ({ default: () => null }));
+
 const { useAuth } = await import("../hooks/useAuth");
+const { obtenerKpis, obtenerDetalleDeKpi } = await import("../services/kpis");
 const { obtenerConfiguracion } = await import("../services/configuracion");
 const { obtenerProductos } = await import("../services/productos");
 const { obtenerHistorial } = await import("../services/movimientos");
 const { obtenerRecomendaciones } = await import("../services/asistente");
+const { obtenerAlertas } = await import("../services/alertas");
+
+/** Una alerta de reposición, para los tests que necesitan una fila. */
+function alerta() {
+  return {
+    id: "a1",
+    generadaEn: "2026-10-29T13:05:00.000Z",
+    producto: {
+      id: "p1",
+      nombre: "Yerba 1 kg",
+      codigoBarras: "7790000000000",
+      categoria: "Almacén",
+      unidadMedida: "unidad",
+    },
+    stockActual: 3,
+    umbralMinimo: 10,
+    faltanteHastaElUmbral: 7,
+    stockAlGenerar: 3,
+    umbralAlGenerar: 10,
+    ubicaciones: [{ id: "u1", nombre: "Depósito", cantidad: 3 }],
+    proveedorSugerido: {
+      id: "v1",
+      nombre: "Distribuidora Sur",
+      telefono: "11 5555-0000",
+      correo: "ventas@distrisur.com",
+    },
+    proveedores: [
+      {
+        id: "v1",
+        nombre: "Distribuidora Sur",
+        telefono: "11 5555-0000",
+        correo: "ventas@distrisur.com",
+      },
+    ],
+  };
+}
+
+function alertas(lista = []) {
+  return {
+    alertas: lista,
+    paginacion: {
+      pagina: 1,
+      limite: 6,
+      total: lista.length,
+      totalPaginas: lista.length ? 1 : 0,
+    },
+  };
+}
 
 function renderizar() {
   return render(
@@ -70,6 +134,107 @@ beforeEach(() => {
     modo: "sin_novedades",
     resumen: "Por ahora no tengo sugerencias para hacerte.",
     recomendaciones: [],
+  });
+  obtenerAlertas.mockResolvedValue(alertas());
+  obtenerKpis.mockResolvedValue(kpisVacios());
+  obtenerDetalleDeKpi.mockResolvedValue(detalleDeStock());
+
+  // jsdom no implementa `scrollIntoView`, que el detalle usa al abrirse.
+  Element.prototype.scrollIntoView = vi.fn();
+});
+
+/** Una respuesta de `GET /api/kpis/stock/detalle` con una sola fila. */
+function detalleDeStock(overrides = {}) {
+  return {
+    indicador: "stock",
+    generadoEn: "2026-11-22T13:01:00.000Z",
+    periodo: {
+      dias: 30,
+      desde: "2026-10-24T03:00:00.000Z",
+      hasta: "2026-11-22T13:01:00.000Z",
+      zonaHoraria: "America/Argentina/Buenos_Aires",
+    },
+    alcance: "actual",
+    total: {
+      productos: 1,
+      unidades: 0,
+      sinStock: 1,
+      bajoUmbral: 0,
+      normal: 0,
+      productosSinVentas: 0,
+    },
+    items: [
+      {
+        producto: {
+          id: "p1",
+          nombre: "Yerba 1kg",
+          categoria: "Almacén",
+          unidadMedida: "unidad",
+          activo: true,
+        },
+        cantidad: 0,
+        umbral: 10,
+        estado: "sinStock",
+      },
+    ],
+    paginacion: { pagina: 1, limite: 50, total: 1, totalPaginas: 1 },
+    ...overrides,
+  };
+}
+
+/** Una respuesta de `GET /api/kpis` sin actividad. */
+function kpisVacios() {
+  return {
+    generadoEn: "2026-11-22T13:00:00.000Z",
+    periodo: { dias: 30, desde: "2026-10-24T03:00:00.000Z", hasta: "2026-11-22T13:00:00.000Z", zonaHoraria: "America/Argentina/Buenos_Aires" },
+    stock: { productos: 0, unidades: 0, sinStock: 0, bajoUmbral: 0, normal: 0, productosSinVentas: 0, porUbicacion: [] },
+    rotacion: { ventas: 0, unidadesVendidas: 0, productosSinVentas: 0, masVendidos: [], porDia: [], montos: null },
+    comprasPorProveedor: { compras: 0, unidades: 0, proveedoresConCompras: 0, proveedores: [], otros: null, sinProveedor: null, montos: null },
+  };
+}
+
+describe("KPIs (HU-22)", () => {
+  test("con el permiso de KPIs, la sección está y se pide al entrar", async () => {
+    renderizar();
+
+    expect(await screen.findByTestId("kpis")).toBeInTheDocument();
+    expect(obtenerKpis).toHaveBeenCalled();
+  });
+
+  test("el empleado, que no tiene el permiso de KPIs, no la ve NI la pide", async () => {
+    obtenerConfiguracion.mockResolvedValue(configuracionDe("empleado"));
+
+    renderizar();
+
+    // Las alertas sí las ve: se espera a que aparezcan para saber que los
+    // permisos ya se resolvieron y que la ausencia no es "todavía no".
+    await screen.findByTestId("alertas");
+    expect(screen.queryByTestId("kpis")).not.toBeInTheDocument();
+    expect(obtenerKpis).not.toHaveBeenCalled();
+  });
+
+  test("el gerente también la ve", async () => {
+    obtenerConfiguracion.mockResolvedValue(configuracionDe("gerente"));
+
+    renderizar();
+
+    expect(await screen.findByTestId("kpis")).toBeInTheDocument();
+  });
+
+  test("va DESPUÉS del resumen y ANTES de las alertas", async () => {
+    renderizar();
+
+    const kpis = await screen.findByTestId("kpis");
+    const panelDeAlertas = await screen.findByTestId("alertas");
+    const resumen = screen.getByText("Tu resumen");
+
+    expect(
+      resumen.compareDocumentPosition(kpis) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      kpis.compareDocumentPosition(panelDeAlertas) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });
 
@@ -191,6 +356,10 @@ describe("Recomendaciones (HU-27)", () => {
     await waitFor(() => expect(obtenerProductos).toHaveBeenCalled());
     expect(screen.queryByTestId("recomendaciones")).not.toBeInTheDocument();
     expect(obtenerRecomendaciones).not.toHaveBeenCalled();
+    // Lo mismo para el panel de alertas: con los permisos en vuelo no se monta
+    // ni se pide, así que no aparece y desaparece un instante después.
+    expect(screen.queryByTestId("alertas")).not.toBeInTheDocument();
+    expect(obtenerAlertas).not.toHaveBeenCalled();
   });
 
   test("si no se pudieron averiguar los permisos, se ofrece igual", async () => {
@@ -202,6 +371,82 @@ describe("Recomendaciones (HU-27)", () => {
     renderizar();
 
     expect(await screen.findByTestId("recomendaciones")).toBeInTheDocument();
+  });
+});
+
+describe("Alertas de reposición (HU-17)", () => {
+  test("con `alerta.read`, el panel está y se pide al entrar", async () => {
+    renderizar();
+
+    expect(await screen.findByTestId("alertas")).toBeInTheDocument();
+    expect(obtenerAlertas).toHaveBeenCalledTimes(1);
+  });
+
+  test("sin el permiso `alerta.read` no aparece NI se pide", async () => {
+    // Hoy los tres roles lo tienen, así que este caso no ocurre en producción.
+    // El test está igual porque el gate no es «todos pueden» sino «lo dice
+    // /api/configuracion»: si mañana el backend le saca el permiso a un rol,
+    // el panel tiene que desaparecer solo y sin pedir un 403 en cada carga.
+    const base = configuracionDe("empleado");
+    const permisos = Object.fromEntries(
+      Object.entries(base.permisos).filter(([recurso]) => recurso !== "alerta"),
+    );
+    obtenerConfiguracion.mockResolvedValue({ ...base, permisos });
+
+    renderizar();
+
+    await screen.findByRole("button", { name: /Preguntale al asistente/ });
+    expect(screen.queryByTestId("alertas")).not.toBeInTheDocument();
+    expect(obtenerAlertas).not.toHaveBeenCalled();
+  });
+
+  test("el empleado, que solo tiene `alerta.read`, igual lo ve", async () => {
+    obtenerConfiguracion.mockResolvedValue(configuracionDe("empleado"));
+
+    renderizar();
+
+    expect(await screen.findByTestId("alertas")).toBeInTheDocument();
+  });
+
+  test("si no se pudieron averiguar los permisos, se muestra igual", async () => {
+    // `puedeSalvoQueFalle`: esconderlo le saca al comerciante lo más accionable
+    // del dashboard por un problema de red. Mostrarlo de más termina —en el
+    // peor caso— en un 403 que el aviso explica.
+    obtenerConfiguracion.mockRejectedValue(new Error("sin red"));
+
+    renderizar();
+
+    expect(await screen.findByTestId("alertas")).toBeInTheDocument();
+  });
+
+  test("va DESPUÉS del resumen y ANTES de las sugerencias de HU-27", async () => {
+    // Las alertas son el dato duro del backend; las sugerencias las arma el
+    // asistente y pueden venir degradadas. El dato va arriba de la sugerencia.
+    renderizar();
+
+    const panelDeAlertas = await screen.findByTestId("alertas");
+    const resumen = screen.getByText("Tu resumen");
+    const sugerencias = await screen.findByTestId("recomendaciones");
+
+    expect(
+      resumen.compareDocumentPosition(panelDeAlertas) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      panelDeAlertas.compareDocumentPosition(sugerencias) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  test("no desplaza ninguna de las tarjetas del resumen", async () => {
+    renderizar();
+
+    await screen.findByTestId("alertas");
+    await waitFor(() =>
+      expect(tarjeta("Productos en el catálogo")).toHaveTextContent("3"),
+    );
+    expect(tarjeta("Movimientos de hoy")).toHaveTextContent("12");
+    expect(tarjeta("Ubicaciones de stock")).toHaveTextContent("2");
   });
 });
 
@@ -239,14 +484,31 @@ describe("Contrato con la navegación", () => {
       ],
     });
 
+    // Con una alerta puesta, para que los links del panel de HU-17 —el del
+    // detalle y los de contacto del proveedor— entren en el chequeo. Sin esto
+    // el test pasaría sin haber mirado ninguno de los tres.
+    obtenerAlertas.mockResolvedValue(alertas([alerta()]));
+
     renderizar();
     await screen.findByTestId("recomendacion-reponer");
+    await screen.findByTestId("alerta-fila");
 
     const nombres = screen
       .getAllByRole("link")
       .map((link) => link.getAttribute("aria-label") ?? link.textContent);
 
-    expect(nombres).toEqual(["Ver stock de Yerba Playadito"]);
+    // Aserción completa y en orden, no un match parcial: lo que se verifica es
+    // justamente que no se haya colado ningún link de más en el dashboard.
+    //
+    // «Ver el detalle de» y no «Ver stock de» a propósito: HU-27 ya usa ese
+    // segundo texto para el MISMO producto, y dos links con el mismo nombre
+    // accesible en la misma pantalla romperían cualquier búsqueda por nombre.
+    expect(nombres).toEqual([
+      "11 5555-0000",
+      "ventas@distrisur.com",
+      "Ver el detalle de Yerba 1 kg",
+      "Ver stock de Yerba Playadito",
+    ]);
 
     // Por SUBSTRING y no por igualdad: así matchea Playwright cuando no se le
     // pasa `exact`, que es como buscan los page objects de Infraestructura. Un
@@ -258,5 +520,182 @@ describe("Contrato con la navegación", () => {
         expect(nombre.toLowerCase()).not.toContain(deLaNavegacion.toLowerCase());
       }
     }
+  });
+});
+
+describe("el drill-down de los KPIs (HU-24)", () => {
+  const abrir = async (usuario, testId = "kpi-sin-stock") => {
+    await screen.findByTestId("kpis");
+    await waitFor(() =>
+      expect(screen.getByTestId("kpis")).toHaveAttribute("aria-busy", "false"),
+    );
+    await usuario.click(screen.getByTestId(testId));
+    return waitFor(() =>
+      expect(screen.getByTestId("kpi-detalle")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      ),
+    );
+  };
+
+  test("el detalle no está hasta que se toca un contador", async () => {
+    const usuario = userEvent.setup();
+    renderizar();
+
+    await screen.findByTestId("kpis");
+    expect(screen.queryByTestId("kpi-detalle")).not.toBeInTheDocument();
+    expect(obtenerDetalleDeKpi).not.toHaveBeenCalled();
+
+    await abrir(usuario);
+
+    expect(screen.getByTestId("kpi-detalle")).toHaveAttribute(
+      "data-indicador",
+      "stock",
+    );
+    expect(obtenerDetalleDeKpi).toHaveBeenCalledWith("stock", {
+      dias: 30,
+      pagina: 1,
+      estado: "sinStock",
+      sinVentas: false,
+      ubicacionId: undefined,
+    });
+  });
+
+  test("el panel NO se desmonta: sigue en pantalla con el detalle abierto", async () => {
+    // Si el detalle reemplazara al panel, `SeccionKpis` perdería su estado de
+    // período y al volver el selector quedaría en el default.
+    const usuario = userEvent.setup();
+    renderizar();
+    await abrir(usuario);
+
+    expect(screen.getByTestId("kpis")).toBeInTheDocument();
+    expect(screen.getByTestId("kpis-selector")).toBeInTheDocument();
+  });
+
+  test("cambiar el período en el panel repide el detalle con el período nuevo", async () => {
+    // Es el gancho `alCambiarPeriodo` de HU-23 haciendo lo que fue puesto a
+    // hacer: un solo selector para los dos.
+    const usuario = userEvent.setup();
+    renderizar();
+    await abrir(usuario);
+
+    expect(obtenerDetalleDeKpi.mock.calls.at(-1)[1]).toMatchObject({ dias: 30 });
+
+    await usuario.click(screen.getByTestId("periodo-7"));
+    await waitFor(() =>
+      expect(obtenerDetalleDeKpi.mock.calls.at(-1)[1]).toMatchObject({
+        dias: 7,
+      }),
+    );
+  });
+
+  test("volver al dashboard cierra el detalle y el período del panel queda intacto", async () => {
+    const usuario = userEvent.setup();
+    renderizar();
+
+    await screen.findByTestId("kpis");
+    await waitFor(() =>
+      expect(screen.getByTestId("kpis")).toHaveAttribute("aria-busy", "false"),
+    );
+
+    await usuario.click(screen.getByTestId("periodo-7"));
+    await waitFor(() =>
+      expect(screen.getByTestId("periodo-7")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
+    );
+
+    await usuario.click(screen.getByTestId("kpi-sin-stock"));
+    await waitFor(() =>
+      expect(screen.getByTestId("kpi-detalle")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      ),
+    );
+
+    await usuario.click(screen.getByTestId("kpi-detalle-volver"));
+
+    expect(screen.queryByTestId("kpi-detalle")).not.toBeInTheDocument();
+    // El período elegido sobrevive, que es la razón de no desmontar el panel.
+    expect(screen.getByTestId("periodo-7")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  test("tocar otro contador reemplaza el detalle y resetea sus filtros", async () => {
+    // La `key` del detalle lleva el indicador y los filtros, así que un
+    // disparador distinto lo REMONTA: el estado arranca limpio sin
+    // sincronizar props con estado dentro de un efecto.
+    const usuario = userEvent.setup();
+    renderizar();
+    await abrir(usuario, "kpi-sin-stock");
+
+    expect(screen.getByTestId("kpi-detalle-estado-sin-stock")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await usuario.click(screen.getByTestId("kpi-bajo-umbral"));
+    await waitFor(() =>
+      expect(obtenerDetalleDeKpi.mock.calls.at(-1)[1]).toMatchObject({
+        estado: "bajoUmbral",
+      }),
+    );
+
+    expect(screen.getByTestId("kpi-detalle-estado-bajo-umbral")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("kpi-detalle-estado-sin-stock")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  test("«Sin ventas», que está en rotación, abre el detalle de stock", async () => {
+    const usuario = userEvent.setup();
+    renderizar();
+    await abrir(usuario, "kpi-sin-ventas");
+
+    expect(screen.getByTestId("kpi-detalle")).toHaveAttribute(
+      "data-indicador",
+      "stock",
+    );
+    expect(obtenerDetalleDeKpi.mock.calls.at(-1)[1]).toMatchObject({
+      sinVentas: true,
+    });
+  });
+
+  test("el botón de refrescar el panel vuelve a pedir los KPIs", async () => {
+    const usuario = userEvent.setup();
+    // El detalle trae otro número y una foto posterior: ahí se ofrece
+    // refrescar en vez de dejar dos cifras distintas de lo mismo.
+    obtenerDetalleDeKpi.mockResolvedValue(
+      detalleDeStock({
+        total: { ...detalleDeStock().total, sinStock: 7 },
+      }),
+    );
+    renderizar();
+    await abrir(usuario);
+
+    expect(obtenerKpis).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("kpi-detalle-desfasaje")).toBeInTheDocument();
+
+    await usuario.click(screen.getByTestId("kpi-detalle-refrescar-panel"));
+
+    await waitFor(() => expect(obtenerKpis).toHaveBeenCalledTimes(2));
+  });
+
+  test("el empleado no ve el panel ni puede llegar al detalle", async () => {
+    obtenerConfiguracion.mockResolvedValue(configuracionDe("empleado"));
+    renderizar();
+
+    await screen.findByTestId("alertas");
+
+    expect(screen.queryByTestId("kpis")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("kpi-detalle")).not.toBeInTheDocument();
+    expect(obtenerDetalleDeKpi).not.toHaveBeenCalled();
   });
 });

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowLeftRight,
+  ChartColumn,
   CirclePlus,
   Ellipsis,
   History,
@@ -11,6 +12,7 @@ import {
   ScanBarcode,
   Settings,
   Store,
+  Truck,
 } from "lucide-react";
 import { usePermisos } from "../hooks/usePermisos";
 import { cerrarSesion } from "../services/auth";
@@ -241,7 +243,36 @@ export default function Navegacion() {
         )}
 
         {/*
-          El único acceso que el empleado pierde hoy: la pantalla consulta el
+          En el panel y no en la barra: la barra de celular ya tiene cuatro
+          accesos más «Más», y proveedores se consulta menos que el resto.
+        */}
+        {resuelto && puede("proveedor", "read") && (
+          <Acceso
+            pathname={pathname}
+            a="/proveedores"
+            etiqueta="Proveedores"
+            icono={Truck}
+            testId="acceso-proveedores"
+          />
+        )}
+
+        {/*
+          «Reportes y KPIs» (E4). Hoy la pantalla solo tiene el reporte PDF de
+          HU-25, que es de gestión: el empleado no lo ve. Si los KPIs (HU-22/23)
+          se abren a más roles, este permiso cambia junto con el de la ruta.
+        */}
+        {resuelto && puede("reporte", "generar") && (
+          <Acceso
+            pathname={pathname}
+            a="/reportes"
+            etiqueta="Reportes"
+            icono={ChartColumn}
+            testId="acceso-reportes"
+          />
+        )}
+
+        {/*
+          Otro acceso que el empleado no tiene: la pantalla consulta el
           código contra `producto:create`.
         */}
         {resuelto && puede("producto", "create") && (
