@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ArrowLeftRight, ChevronRight, MapPin, Package, Sparkles } from "lucide-react";
+import DetalleDeKpi from "../components/DetalleDeKpi";
 import SeccionAlertas from "../components/SeccionAlertas";
 import SeccionKpis from "../components/SeccionKpis";
 import SeccionRecomendaciones from "../components/SeccionRecomendaciones";
@@ -7,6 +8,7 @@ import { useAuth } from "../hooks/useAuth";
 import { usePermisos } from "../hooks/usePermisos";
 import { obtenerHistorial } from "../services/movimientos";
 import { obtenerProductos } from "../services/productos";
+import { PERIODO_POR_DEFECTO } from "../services/periodos";
 import { EVENTO_ABRIR_ASISTENTE } from "../services/asistente";
 
 /**
@@ -75,6 +77,45 @@ export default function Inicio() {
 
   const ubicaciones = configuracion?.ubicaciones?.length;
 
+  /* -----------------------------------------------------------------------
+   * El drill-down de los KPIs (HU-24, SCRUM-147)
+   *
+   * Esta página sostiene tres cosas y nada más: qué indicador está abierto,
+   * cuál es el período activo del panel, y qué trajo la última respuesta del
+   * panel. El detalle vive como sección hermana, así que `SeccionKpis` no se
+   * desmonta y conserva su propio estado de período.
+   * --------------------------------------------------------------------- */
+
+  // `null` = el detalle está cerrado.
+  const [apertura, setApertura] = useState(null);
+
+  // El espejo del período del panel.
+  //
+  // Se siembra con `PERIODO_POR_DEFECTO` y NO se espera el callback:
+  // `alCambiarPeriodo` avisa cuando el período CAMBIA, no en el montaje, así
+  // que sin sembrarlo el primer drill-down pediría con el período equivocado.
+  const [periodo, setPeriodo] = useState(PERIODO_POR_DEFECTO);
+
+  // Lo último que trajo el panel: su `generadoEn`, para que el detalle pueda
+  // darse cuenta de que está comparando dos fotos distintas, y el catálogo de
+  // ubicaciones, para ofrecer ese eje sin un pedido extra.
+  const [panel, setPanel] = useState(null);
+
+  // Subirlo vuelve a pedir los KPIs del panel. Es lo que usa el botón
+  // «Actualizar el panel» del detalle.
+  const [refrescoDelPanel, setRefrescoDelPanel] = useState(0);
+
+  // Estables, para no rearmar los callbacks del panel en cada render.
+  const alCargarPanel = useCallback((datos) => setPanel(datos), []);
+  const alAbrirDetalle = useCallback((descriptor) => setApertura(descriptor), []);
+  const cerrarDetalle = useCallback(() => setApertura(null), []);
+  const refrescarPanel = useCallback(
+    () => setRefrescoDelPanel((previo) => previo + 1),
+    [],
+  );
+
+  const alCambiarPeriodo = useCallback((nuevo) => setPeriodo(nuevo), []);
+
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-10 lg:py-10">
       <p className="text-sm font-semibold text-(--color-texto-apagado)">
@@ -120,7 +161,42 @@ export default function Inicio() {
         propietario y el gerente; el empleado no monta la sección y no dispara
         un 403 en cada carga de Inicio.
       */}
-      {resuelto && puede("kpi", "read") && <SeccionKpis />}
+      {resuelto && puede("kpi", "read") && (
+        <>
+          <SeccionKpis
+            alCambiarPeriodo={alCambiarPeriodo}
+            alAbrirDetalle={alAbrirDetalle}
+            alCargar={alCargarPanel}
+            refresco={refrescoDelPanel}
+          />
+          {/*
+            El detalle de HU-24, bajo el MISMO gate que el panel: si el rol no
+            puede ver los KPIs, tampoco puede ampliarlos.
+
+            La `key` lleva el indicador y los filtros con los que se abre, así
+            que tocar otro contador REMONTA el componente y su estado arranca
+            limpio. Sin eso habría que sincronizar props con estado dentro de un
+            efecto, que es justo lo que el linter de este repo rechaza. Un
+            cambio de período NO está en la key a propósito: ahí conviene
+            conservar la tabla atenuada mientras llega la nueva.
+          */}
+          {apertura && (
+            <DetalleDeKpi
+              key={`${apertura.indicador}|${apertura.estado ?? ""}|${
+                apertura.sinVentas ? "sv" : ""
+              }`}
+              indicador={apertura.indicador}
+              estado={apertura.estado}
+              sinVentas={apertura.sinVentas}
+              esperado={apertura.esperado}
+              periodo={periodo}
+              panel={panel}
+              alVolver={cerrarDetalle}
+              alRefrescarPanel={refrescarPanel}
+            />
+          )}
+        </>
+      )}
 
       {/*
         Las alertas de reposición (HU-17) van ANTES de las sugerencias de

@@ -30,6 +30,7 @@ import {
   claveDePeriodo,
   diaEnZona,
   diasPedidos,
+  esElRangoPedido,
   etiquetaDeRespuesta,
   opcionDe,
   parametrosDePeriodo,
@@ -158,13 +159,50 @@ function barrasDeCompras(compras) {
 }
 
 /**
- * @param {{ alCambiarPeriodo?: (periodo: object) => void }} props
- *   `alCambiarPeriodo` es el gancho para HU-24 (SCRUM-147, drill-down): avisa
- *   cuál es el período activo cada vez que cambia, así el drill-down puede
- *   pedir sus datos del mismo período sin levantar este estado ni duplicar el
- *   selector. Sin el prop, el componente se comporta igual que antes.
+ * Los cuatro props son OPCIONALES y todos son para el drill-down de HU-24
+ * (SCRUM-147). Sin ninguno, el componente renderiza exactamente el mismo DOM
+ * que en HU-22/HU-23: los contadores siguen siendo `<div>` y no hay nada
+ * clickeable. Eso es deliberado, para no cambiarle el comportamiento a quien ya
+ * lo monta sin props.
+ *
+ * @param {object} props
+ * @param {(periodo: object) => void} [props.alCambiarPeriodo]
+ *   El gancho que dejó HU-23: avisa cuál es el período activo cada vez que
+ *   cambia, así el drill-down pide sus datos del mismo período sin levantar
+ *   este estado ni duplicar el selector.
+ *
+ *   OJO, dos cosas que el consumidor tiene que saber: no se invoca en el
+ *   montaje (hay que sembrar el espejo con `PERIODO_POR_DEFECTO`), y SÍ se
+ *   invoca con el rango a medio escribir, porque sale del `onChange` de cada
+ *   campo de fecha. Quien lo reciba filtra con `periodoListo` antes de pedir.
+ *
+ * @param {(descriptor: object) => void} [props.alAbrirDetalle]
+ *   Qué indicador ampliar y con qué filtros. El descriptor lleva además
+ *   `esperado: { campo, valor }`: el campo de `total` del detalle que tiene que
+ *   dar el número que el usuario acaba de tocar. Va desde acá porque es ESTE
+ *   componente el que sabe qué número mostró; el detalle no tiene de dónde
+ *   adivinarlo, y sin eso no puede distinguir "no coinciden porque cayó una
+ *   escritura en el medio" de "no coinciden porque miran cosas distintas".
+ *
+ * @param {(panel: {generadoEn: string, porUbicacion: object[]}) => void} [props.alCargar]
+ *   Se llama con cada respuesta aceptada, desde el `.then` (nunca desde un
+ *   efecto: `react-hooks/set-state-in-effect` es ERROR en este repo). Da dos
+ *   cosas que el drill-down no puede conseguir solo: el `generadoEn` del panel,
+ *   para saber si está comparando dos fotos distintas, y el catálogo de
+ *   ubicaciones, para ofrecer el eje de ubicación sin un pedido extra.
+ *
+ * @param {number} [props.refresco=0]
+ *   Un contador que entra en la `clave`: subirlo vuelve a pedir los KPIs. Es
+ *   para que el detalle pueda refrescar el panel cuando detecta que los dos
+ *   números no cierran, en vez de dejar al usuario mirando dos cifras
+ *   distintas de lo mismo.
  */
-export default function SeccionKpis({ alCambiarPeriodo }) {
+export default function SeccionKpis({
+  alCambiarPeriodo,
+  alAbrirDetalle,
+  alCargar,
+  refresco = 0,
+}) {
   const [periodo, setPeriodo] = useState(PERIODO_POR_DEFECTO);
   const [abierto, setAbierto] = useState(false);
   const [intento, setIntento] = useState(0);
@@ -187,6 +225,23 @@ export default function SeccionKpis({ alCambiarPeriodo }) {
   const enVuelo = useRef(false);
   const montado = useRef(true);
 
+  // `alCargar` por ref y NO como dependencia de `cargar`.
+  //
+  // Si entrara en las dependencias, un consumidor que pase una arrow inline
+  // rearmaría `cargar` en cada render, y como `cargar` dispara el efecto que
+  // pide, quedaría un bucle infinito de pedidos: aviso → setState del padre →
+  // render → callback nueva → pedido. Por ref, el prop puede ser inestable sin
+  // consecuencias y el consumidor no tiene que acordarse de memoizarlo.
+  //
+  // Se sincroniza en un efecto y no en el render: escribir un ref durante el
+  // render es una mutación que las reglas de hooks de este repo rechazan. Este
+  // efecto no setea estado, así que `set-state-in-effect` no aplica.
+  const avisarCarga = useRef(alCargar);
+
+  useEffect(() => {
+    avisarCarga.current = alCargar;
+  }, [alCargar]);
+
   const idTitulo = useId();
   const idErrorDeRango = useId();
 
@@ -200,7 +255,11 @@ export default function SeccionKpis({ alCambiarPeriodo }) {
   const errorDeRango = validarPeriodo(periodo);
   const listo = periodoListo(periodo);
 
-  const clave = `${claveDePeriodo(periodo)}|${intento}`;
+  // `refresco` es del consumidor (HU-24) y `intento` del botón de reintentar:
+  // los dos vuelven a pedir lo mismo, así que los dos van en la clave. Sin
+  // `refresco` acá, subirlo no cambiaría nada y el botón «Actualizar el panel»
+  // del detalle no haría absolutamente nada.
+  const clave = `${claveDePeriodo(periodo)}|${intento}|${refresco}`;
   // Con el período a medio escribir o al revés no se consulta —el aviso ya está
   // al lado de las fechas—, así que no hay nada que esperar y la sección no se
   // anuncia como ocupada.
@@ -278,6 +337,14 @@ export default function SeccionKpis({ alCambiarPeriodo }) {
           }
 
           setCarga({ clave, pedido: marca, resultado: respuesta, error: null });
+
+          // Después de aceptar la respuesta, nunca antes: así el consumidor
+          // ve el mismo `generadoEn` que está en pantalla y no el de una
+          // respuesta que este componente descartó por vieja.
+          avisarCarga.current?.({
+            generadoEn: respuesta.generadoEn,
+            porUbicacion: respuesta.stock.porUbicacion,
+          });
         })
         .catch((fallo) => {
           if (!montado.current || numero !== ultimoPedido.current) return;
@@ -476,16 +543,21 @@ export default function SeccionKpis({ alCambiarPeriodo }) {
           </p>
 
           <div className="grid gap-6">
-            <BloqueStock stock={resultado.stock} />
+            <BloqueStock
+              stock={resultado.stock}
+              alAbrirDetalle={alAbrirDetalle}
+            />
             <BloqueRotacion
               rotacion={resultado.rotacion}
               periodo={resultado.periodo}
               pedido={pedido}
+              alAbrirDetalle={alAbrirDetalle}
             />
             <BloqueCompras
               compras={resultado.comprasPorProveedor}
               periodo={resultado.periodo}
               pedido={pedido}
+              alAbrirDetalle={alAbrirDetalle}
             />
           </div>
 
@@ -503,21 +575,6 @@ export default function SeccionKpis({ alCambiarPeriodo }) {
         </div>
       )}
     </section>
-  );
-}
-
-/**
- * Si la respuesta es la del rango que se pidió.
- *
- * El backend devuelve los extremos del rango tal como se los mandaron, pero
- * serializados en UTC con `Z`: `2026-03-01T00:00:00.000-03:00` vuelve como
- * `2026-03-01T03:00:00.000Z`. Es el mismo instante en otra representación, así
- * que se comparan como instantes y no como texto.
- */
-function esElRangoPedido(parametros, periodo) {
-  return (
-    new Date(parametros.desde).getTime() === new Date(periodo.desde).getTime() &&
-    new Date(parametros.hasta).getTime() === new Date(periodo.hasta).getTime()
   );
 }
 
@@ -696,9 +753,9 @@ function BadgeDeAlcance() {
  * `<testId>-valor` NO cambia: sigue siendo solo el número, que es lo que lee el
  * page object de HU-22.
  */
-function Indicador({ icono: Icono, tono, valor, titulo, detalle, testId }) {
-  return (
-    <div data-testid={testId} className="rounded-(--radius) bg-(--color-apagado) p-4">
+function Indicador({ icono: Icono, tono, valor, titulo, detalle, testId, alElegir }) {
+  const cuerpo = (
+    <>
       <span className={`grid size-9 place-items-center rounded-full ${TONOS[tono]}`}>
         <Icono aria-hidden="true" className="size-5" />
       </span>
@@ -713,7 +770,39 @@ function Indicador({ icono: Icono, tono, valor, titulo, detalle, testId }) {
       {detalle && (
         <p className="text-sm text-(--color-texto-apagado)">{detalle}</p>
       )}
-    </div>
+    </>
+  );
+
+  // Sin `alElegir` sale el mismo `<div>` de HU-22, carácter por carácter: el
+  // page object del E2E que ya está mergeado lee `<testId>-valor` y no tiene
+  // por qué enterarse de que esto ahora puede ser un botón.
+  if (!alElegir) {
+    return (
+      <div data-testid={testId} className="rounded-(--radius) bg-(--color-apagado) p-4">
+        {cuerpo}
+      </div>
+    );
+  }
+
+  // `<button>` y no un `<div onClick>`: llega por Tab, se activa con Enter y
+  // con la barra, y se anuncia como control. El `aria-label` del número sigue
+  // adentro, así que el nombre accesible del botón incluye el par
+  // "etiqueta: número" y no sale pegado.
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      onClick={alElegir}
+      className="rounded-(--radius) bg-(--color-apagado) p-4 text-left
+                 transition-colors hover:bg-(--color-borde)
+                 focus-visible:outline-2 focus-visible:outline-offset-2
+                 focus-visible:outline-(--color-primario)"
+    >
+      {cuerpo}
+      <span className="mt-2 block text-sm font-bold text-(--color-primario)">
+        Ver detalle →
+      </span>
+    </button>
   );
 }
 
@@ -773,12 +862,48 @@ function Vacio({ testId, children }) {
   );
 }
 
-function BloqueStock({ stock }) {
+function BloqueStock({ stock, alAbrirDetalle }) {
   const partes = [
-    { clave: "normal", etiqueta: "Bien", valor: stock.normal, color: "bg-(--color-exito)" },
-    { clave: "bajo", etiqueta: "En o bajo el mínimo", valor: stock.bajoUmbral, color: "bg-(--color-atencion)" },
-    { clave: "sin", etiqueta: "Sin stock", valor: stock.sinStock, color: "bg-(--color-peligro)" },
+    {
+      clave: "normal",
+      etiqueta: "Bien",
+      valor: stock.normal,
+      color: "bg-(--color-exito)",
+      // `estado` y `campo` van juntos: el detalle filtra por `estado` y
+      // reconcilia contra `total[campo]`, que no depende de los filtros.
+      estado: "normal",
+      campo: "normal",
+      testId: "kpi-abrir-normal",
+    },
+    {
+      clave: "bajo",
+      etiqueta: "En o bajo el mínimo",
+      valor: stock.bajoUmbral,
+      color: "bg-(--color-atencion)",
+      estado: "bajoUmbral",
+      campo: "bajoUmbral",
+      testId: "kpi-abrir-bajo-umbral",
+    },
+    {
+      clave: "sin",
+      etiqueta: "Sin stock",
+      valor: stock.sinStock,
+      color: "bg-(--color-peligro)",
+      estado: "sinStock",
+      campo: "sinStock",
+      testId: "kpi-abrir-sin-stock",
+    },
   ];
+
+  /** El descriptor que abre el detalle de stock. `estado` puede no venir. */
+  const abrir = (campo, valor, extra) =>
+    alAbrirDetalle &&
+    (() =>
+      alAbrirDetalle({
+        indicador: "stock",
+        ...extra,
+        esperado: { campo, valor },
+      }));
 
   return (
     <Bloque
@@ -793,6 +918,7 @@ function BloqueStock({ stock }) {
           tono="primario"
           valor={stock.productos}
           titulo="Productos activos"
+          alElegir={abrir("productos", stock.productos)}
         />
         <Indicador
           testId="kpi-unidades-stock"
@@ -801,6 +927,7 @@ function BloqueStock({ stock }) {
           valor={stock.unidades}
           titulo="Unidades en stock"
           detalle="en todas las ubicaciones"
+          alElegir={abrir("unidades", stock.unidades)}
         />
         <Indicador
           testId="kpi-bajo-umbral"
@@ -809,6 +936,7 @@ function BloqueStock({ stock }) {
           valor={stock.bajoUmbral}
           titulo="En o bajo el mínimo"
           detalle="todavía queda algo"
+          alElegir={abrir("bajoUmbral", stock.bajoUmbral, { estado: "bajoUmbral" })}
         />
         <Indicador
           testId="kpi-sin-stock"
@@ -816,6 +944,7 @@ function BloqueStock({ stock }) {
           tono="peligro"
           valor={stock.sinStock}
           titulo="Sin stock"
+          alElegir={abrir("sinStock", stock.sinStock, { estado: "sinStock" })}
         />
       </div>
 
@@ -849,11 +978,39 @@ function BloqueStock({ stock }) {
                   />
                 ))}
             </div>
+            {/*
+              La leyenda es el ÚNICO camino al cubo `normal`: de los tres,
+              "Bien" no tiene tarjeta propia (HU-22 lo dejó solo en la barra).
+              Por eso los tres ítems se vuelven botones y no sólo ése: tres
+              números iguales con uno clickeable se lee como un bug.
+
+              Los otros dos duplican el destino de su tarjeta, y está bien: las
+              dos son "el número que acabo de leer", que es exactamente lo que
+              el detalle tiene que confirmar.
+            */}
             <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-(--color-texto-apagado)">
               {partes.map((parte) => (
                 <li key={parte.clave} className="flex items-center gap-1.5">
                   <span aria-hidden="true" className={`size-2.5 rounded-full ${parte.color}`} />
-                  {parte.etiqueta}: <span className="font-bold tabular-nums">{formatear(parte.valor)}</span>
+                  {alAbrirDetalle ? (
+                    <button
+                      type="button"
+                      data-testid={parte.testId}
+                      onClick={abrir(parte.campo, parte.valor, { estado: parte.estado })}
+                      className="underline decoration-dotted underline-offset-2
+                                 transition-colors hover:text-(--color-primario)
+                                 focus-visible:outline-2 focus-visible:outline-offset-2
+                                 focus-visible:outline-(--color-primario)"
+                    >
+                      {parte.etiqueta}:{" "}
+                      <span className="font-bold tabular-nums">{formatear(parte.valor)}</span>
+                    </button>
+                  ) : (
+                    <>
+                      {parte.etiqueta}:{" "}
+                      <span className="font-bold tabular-nums">{formatear(parte.valor)}</span>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
@@ -938,12 +1095,17 @@ function Cobertura({ fila, periodo }) {
   );
 }
 
-function BloqueRotacion({ rotacion, periodo, pedido }) {
+function BloqueRotacion({ rotacion, periodo, pedido, alAbrirDetalle }) {
   // Con el tope de 366 días, una barra por día son 366 líneas de un píxel. Se
   // agrupan por semana o por mes de calendario, sin descartar ningún día, así
   // que la suma de las barras sigue siendo `unidadesVendidas`.
   const { granularidad, barras } = agruparSerie(rotacion.porDia);
   const unidad = UNIDAD_DE_SERIE[granularidad];
+
+  const abrirRotacion = (campo, valor) =>
+    alAbrirDetalle &&
+    (() =>
+      alAbrirDetalle({ indicador: "rotacion", esperado: { campo, valor } }));
 
   return (
     <Bloque
@@ -958,6 +1120,7 @@ function BloqueRotacion({ rotacion, periodo, pedido }) {
           valor={rotacion.ventas}
           titulo="Ventas"
           detalle="operaciones registradas"
+          alElegir={abrirRotacion("ventas", rotacion.ventas)}
         />
         <Indicador
           testId="kpi-unidades-vendidas"
@@ -965,7 +1128,17 @@ function BloqueRotacion({ rotacion, periodo, pedido }) {
           tono="exito"
           valor={rotacion.unidadesVendidas}
           titulo="Unidades vendidas"
+          alElegir={abrirRotacion("unidadesVendidas", rotacion.unidadesVendidas)}
         />
+        {/*
+          Esta tarjeta vive en rotación y abre el detalle de STOCK. No es un
+          error: `sinVentas` es el único filtro del indicador `stock` que sigue
+          al período, y `rotacion.productosSinVentas` y
+          `stock.productosSinVentas` son el MISMO número en el backend (los dos
+          salen de `estado.productosSinVentas`), con el mismo predicado que usa
+          el filtro del detalle. Así que el drill-down reconcilia exacto contra
+          `total.productosSinVentas` del detalle de stock.
+        */}
         <Indicador
           testId="kpi-sin-ventas"
           icono={PackageX}
@@ -973,6 +1146,18 @@ function BloqueRotacion({ rotacion, periodo, pedido }) {
           valor={rotacion.productosSinVentas}
           titulo="Sin ventas"
           detalle="con stock y sin moverse"
+          alElegir={
+            alAbrirDetalle &&
+            (() =>
+              alAbrirDetalle({
+                indicador: "stock",
+                sinVentas: true,
+                esperado: {
+                  campo: "productosSinVentas",
+                  valor: rotacion.productosSinVentas,
+                },
+              }))
+          }
         />
       </div>
 
@@ -1032,14 +1217,41 @@ function BloqueRotacion({ rotacion, periodo, pedido }) {
               </li>
             ))}
           </ol>
+
+          {/*
+            El drill-down natural de la lista: el detalle usa EL MISMO orden
+            (`unidadesVendidas desc, nombre, id`), así que la página 1 arranca
+            con exactamente estas filas y se pueden comparar lado a lado. Es lo
+            que el backend testea como propiedad.
+          */}
+          {alAbrirDetalle && (
+            <button
+              type="button"
+              data-testid="kpi-abrir-rotacion"
+              onClick={abrirRotacion("ventas", rotacion.ventas)}
+              className="mt-3 text-sm font-bold text-(--color-primario) underline
+                         focus-visible:outline-2 focus-visible:outline-offset-2
+                         focus-visible:outline-(--color-primario)"
+            >
+              Ver todos los productos vendidos →
+            </button>
+          )}
         </>
       )}
     </Bloque>
   );
 }
 
-function BloqueCompras({ compras, periodo, pedido }) {
+function BloqueCompras({ compras, periodo, pedido, alAbrirDetalle }) {
   const barras = barrasDeCompras(compras);
+
+  const abrirCompras = (campo, valor) =>
+    alAbrirDetalle &&
+    (() =>
+      alAbrirDetalle({
+        indicador: "comprasPorProveedor",
+        esperado: { campo, valor },
+      }));
 
   return (
     <Bloque
@@ -1054,6 +1266,7 @@ function BloqueCompras({ compras, periodo, pedido }) {
           valor={compras.compras}
           titulo="Compras"
           detalle="operaciones registradas"
+          alElegir={abrirCompras("compras", compras.compras)}
         />
         <Indicador
           testId="kpi-unidades-compradas"
@@ -1061,6 +1274,7 @@ function BloqueCompras({ compras, periodo, pedido }) {
           tono="exito"
           valor={compras.unidades}
           titulo="Unidades compradas"
+          alElegir={abrirCompras("unidades", compras.unidades)}
         />
         <Indicador
           testId="kpi-proveedores"
@@ -1069,6 +1283,10 @@ function BloqueCompras({ compras, periodo, pedido }) {
           valor={compras.proveedoresConCompras}
           titulo="Proveedores"
           detalle="a los que les compraste"
+          alElegir={abrirCompras(
+            "proveedoresConCompras",
+            compras.proveedoresConCompras,
+          )}
         />
       </div>
 

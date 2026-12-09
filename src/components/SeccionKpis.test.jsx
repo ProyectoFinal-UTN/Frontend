@@ -114,16 +114,20 @@ function fallo(status, mensaje) {
   return Object.assign(new Error(mensaje), { status });
 }
 
-function renderizar() {
+function renderizar(props = {}) {
   return render(
     <MemoryRouter>
-      <SeccionKpis />
+      <SeccionKpis {...props} />
     </MemoryRouter>,
   );
 }
 
 const seccion = () => screen.getByTestId("kpis");
 const valor = (testId) => screen.getByTestId(`${testId}-valor`);
+
+/** Espera a que la sección deje de anunciarse ocupada. */
+const esperarCarga = () =>
+  waitFor(() => expect(seccion()).toHaveAttribute("aria-busy", "false"));
 
 /**
  * El reloj queda clavado en el mismo instante que `generadoEn` del fixture.
@@ -1193,6 +1197,187 @@ describe("Refresco automático", () => {
     renderizar();
     await avanzar(0);
     await avanzar(CADENCIA_DE_REFRESCO_MS * 3);
+
+    expect(obtenerKpis).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* =========================================================================
+ * Los ganchos del drill-down (HU-24, SCRUM-147)
+ * ======================================================================= */
+
+describe("los ganchos del drill-down", () => {
+  test("sin los props nuevos no hay NADA clickeable", async () => {
+    // Es la garantía para quien ya monta el componente sin props: el DOM es el
+    // mismo de HU-22/HU-23. Si esto se rompe, el page object del E2E que lee
+    // `kpi-sin-stock` como un `<div>` se rompe con él.
+    obtenerKpis.mockResolvedValue(kpis());
+    renderizar();
+    await esperarCarga();
+
+    expect(screen.getByTestId("kpi-sin-stock").tagName).toBe("DIV");
+    expect(screen.queryByTestId("kpi-abrir-normal")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("kpi-abrir-rotacion")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ver detalle →")).not.toBeInTheDocument();
+  });
+
+  test("con `alAbrirDetalle` los contadores son botones y el número no cambia", async () => {
+    obtenerKpis.mockResolvedValue(kpis());
+    renderizar({ alAbrirDetalle: vi.fn() });
+    await esperarCarga();
+
+    expect(screen.getByTestId("kpi-sin-stock").tagName).toBe("BUTTON");
+    // El `textContent` del `-valor` sigue siendo SOLO el número: es lo que
+    // lee el page object de HU-22 y no se puede ensuciar.
+    expect(valor("kpi-sin-stock").textContent).toBe("1");
+    expect(valor("kpi-sin-stock")).toHaveAttribute(
+      "aria-label",
+      "Sin stock: 1",
+    );
+  });
+
+  test.each([
+    ["kpi-productos", "stock", undefined, "productos", 4],
+    ["kpi-unidades-stock", "stock", undefined, "unidades", 108],
+    ["kpi-bajo-umbral", "stock", "bajoUmbral", "bajoUmbral", 1],
+    ["kpi-sin-stock", "stock", "sinStock", "sinStock", 1],
+    ["kpi-abrir-normal", "stock", "normal", "normal", 2],
+    ["kpi-abrir-bajo-umbral", "stock", "bajoUmbral", "bajoUmbral", 1],
+    ["kpi-abrir-sin-stock", "stock", "sinStock", "sinStock", 1],
+    ["kpi-ventas", "rotacion", undefined, "ventas", 5],
+    ["kpi-unidades-vendidas", "rotacion", undefined, "unidadesVendidas", 15],
+    ["kpi-abrir-rotacion", "rotacion", undefined, "ventas", 5],
+    ["kpi-compras", "comprasPorProveedor", undefined, "compras", 4],
+    ["kpi-unidades-compradas", "comprasPorProveedor", undefined, "unidades", 38],
+    ["kpi-proveedores", "comprasPorProveedor", undefined, "proveedoresConCompras", 2],
+  ])(
+    "%s abre el detalle de %s",
+    async (testId, indicador, estado, campo, valorEsperado) => {
+      const alAbrirDetalle = vi.fn();
+      const usuario = userEvent.setup();
+
+      obtenerKpis.mockResolvedValue(kpis());
+      renderizar({ alAbrirDetalle });
+      await esperarCarga();
+
+      await usuario.click(screen.getByTestId(testId));
+
+      expect(alAbrirDetalle).toHaveBeenCalledWith({
+        indicador,
+        ...(estado ? { estado } : {}),
+        esperado: { campo, valor: valorEsperado },
+      });
+    },
+  );
+
+  test("«Sin ventas» vive en rotación y abre el detalle de STOCK", async () => {
+    // No es un error: `sinVentas` es el único filtro de `stock` que sigue al
+    // período, y `rotacion.productosSinVentas` y `stock.productosSinVentas`
+    // son el MISMO número en el backend. Es la trampa más confusa del mapeo,
+    // así que va con su propio test.
+    const alAbrirDetalle = vi.fn();
+    const usuario = userEvent.setup();
+
+    obtenerKpis.mockResolvedValue(kpis());
+    renderizar({ alAbrirDetalle });
+    await esperarCarga();
+
+    await usuario.click(screen.getByTestId("kpi-sin-ventas"));
+
+    expect(alAbrirDetalle).toHaveBeenCalledWith({
+      indicador: "stock",
+      sinVentas: true,
+      esperado: { campo: "productosSinVentas", valor: 1 },
+    });
+  });
+
+  test("`alCargar` avisa con el `generadoEn` y las ubicaciones del panel", async () => {
+    const alCargar = vi.fn();
+
+    obtenerKpis.mockResolvedValue(kpis());
+    renderizar({ alCargar });
+    await esperarCarga();
+
+    expect(alCargar).toHaveBeenCalledWith({
+      generadoEn: "2026-11-22T13:05:00.000Z",
+      porUbicacion: [
+        { id: "u2", nombre: "Depósito", unidades: 20, productos: 1 },
+        { id: "u1", nombre: "Principal", unidades: 88, productos: 3 },
+      ],
+    });
+  });
+
+  test("`alCargar` NO se llama con una respuesta descartada", async () => {
+    // Si avisara antes de aceptar la respuesta, el consumidor compararía
+    // contra un `generadoEn` que esta sección ya descartó por viejo.
+    const alCargar = vi.fn();
+
+    obtenerKpis.mockRejectedValue(fallo(500, "Se cayó"));
+    renderizar({ alCargar });
+    await esperarCarga();
+
+    expect(alCargar).not.toHaveBeenCalled();
+  });
+
+  test("una `alCargar` inestable no provoca un bucle de pedidos", async () => {
+    // El prop va por ref justamente para esto: si entrara en las dependencias
+    // de `cargar`, una arrow inline rearmaría el efecto en cada render y la
+    // sección pediría para siempre.
+    obtenerKpis.mockResolvedValue(kpis());
+    const { rerender } = render(
+      <MemoryRouter>
+        <SeccionKpis alCargar={() => {}} />
+      </MemoryRouter>,
+    );
+    await esperarCarga();
+
+    for (let i = 0; i < 3; i += 1) {
+      rerender(
+        <MemoryRouter>
+          <SeccionKpis alCargar={() => {}} />
+        </MemoryRouter>,
+      );
+    }
+    await esperarCarga();
+
+    expect(obtenerKpis).toHaveBeenCalledTimes(1);
+  });
+
+  test("subir `refresco` vuelve a pedir los KPIs", async () => {
+    obtenerKpis.mockResolvedValue(kpis());
+    const { rerender } = render(
+      <MemoryRouter>
+        <SeccionKpis refresco={0} />
+      </MemoryRouter>,
+    );
+    await esperarCarga();
+    expect(obtenerKpis).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MemoryRouter>
+        <SeccionKpis refresco={1} />
+      </MemoryRouter>,
+    );
+    await esperarCarga();
+
+    expect(obtenerKpis).toHaveBeenCalledTimes(2);
+  });
+
+  test("el mismo `refresco` no vuelve a pedir", async () => {
+    obtenerKpis.mockResolvedValue(kpis());
+    const { rerender } = render(
+      <MemoryRouter>
+        <SeccionKpis refresco={3} />
+      </MemoryRouter>,
+    );
+    await esperarCarga();
+
+    rerender(
+      <MemoryRouter>
+        <SeccionKpis refresco={3} />
+      </MemoryRouter>,
+    );
+    await esperarCarga();
 
     expect(obtenerKpis).toHaveBeenCalledTimes(1);
   });
