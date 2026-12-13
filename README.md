@@ -121,9 +121,20 @@ Si se necesita construir la imagen de este repo de forma aislada (poco común, m
 docker build -t frontend .
 ```
 
+## Producción
+
+El frontend se publica en **Vercel**, proyecto `bisnis`, en `https://bisnis-app.vercel.app`, hasta que esté el dominio propio.
+
+- **Solo se despliega `main`.** Cada merge a `main` publica una versión nueva sola. Las *previews* de los PRs están apagadas: apuntarían al backend de producción y el login no les funcionaría, porque el backend solo acepta pedidos del dominio de producción.
+- **`vercel.json` reenvía `/api/*` al backend en Render** (`https://bisnis-api-3hja.onrender.com`). Para el navegador todo vive en un solo sitio, así que la cookie de sesión de Better Auth viaja sin problemas de CORS ni de cookies de terceros. Por eso `services/api.js` sigue usando rutas relativas, igual que con el proxy de Vite en desarrollo y con Nginx en Docker.
+- El mismo archivo manda cualquier otra ruta a `index.html`, para que React Router resuelva `/productos` o `/configuracion` cuando se entra directo o se recarga la página.
+- `sw.js` se sirve con `Cache-Control: no-cache`, para que una versión nueva del service worker de las notificaciones push (HU-18) llegue a los navegadores apenas se publica.
+
+Si el backend cambia de URL (por ejemplo, al pasar a `api.bisnis.com.ar`), hay que actualizar el destino del primer rewrite en `vercel.json` y promover el cambio a `main`.
+
 ## Variables de entorno
 
-Este proyecto **no necesita `.env`** en condiciones normales. En desarrollo, el proxy de Vite resuelve las llamadas a `/api/...`. En producción, el frontend se despliega en **Vercel** como sitio estático independiente — no detrás de Nginx —, por lo que el consumo de `/api/...` deberá apuntar a la URL pública del backend en Render (a definir cuando se configure el despliegue). El frontend nunca maneja secretos en ningún escenario.
+Este proyecto **no necesita `.env`** en condiciones normales. En desarrollo, el proxy de Vite resuelve las llamadas a `/api/...`. En producción, el frontend se despliega en **Vercel** como sitio estático independiente — no detrás de Nginx —, y el que reenvía `/api/...` al backend en Render es Vercel (ver «Producción» más abajo). El frontend nunca maneja secretos en ningún escenario.
 
 Si en algún momento se necesita una variable pública (no secreta, por ejemplo un flag de feature), Vite usa el prefijo `VITE_` y queda expuesta en el build final — **nunca poner ahí claves de API ni nada sensible**, ya que cualquiera puede leerlas inspeccionando el JS compilado.
 
