@@ -1,19 +1,23 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import AperturasDesdeAvisos from "./components/AperturasDesdeAvisos";
 import Asistente from "./components/Asistente";
 import Layout from "./components/Layout";
 import RutaProtegida from "./components/RutaProtegida";
 import Configuracion from "./pages/Configuracion";
 import DetalleProducto from "./pages/DetalleProducto";
 import EscanearProducto from "./pages/EscanearProducto";
+import HistorialComprasProveedor from "./pages/HistorialComprasProveedor";
 import HistorialMovimientos from "./pages/HistorialMovimientos";
 import ImportarProductos from "./pages/ImportarProductos";
 import Inicio from "./pages/Inicio";
 import Invitacion from "./pages/Invitacion";
 import Login from "./pages/Login";
 import Productos from "./pages/Productos";
+import Proveedores from "./pages/Proveedores";
 import Recuperar from "./pages/Recuperar";
 import Registro from "./pages/Registro";
 import RegistrarMovimiento from "./pages/RegistrarMovimiento";
+import Reportes from "./pages/Reportes";
 import Restablecer from "./pages/Restablecer";
 import Transferencias from "./pages/Transferencias";
 
@@ -124,6 +128,44 @@ export default function App() {
             }
           />
           <Route
+            path="/proveedores"
+            element={
+              <RutaProtegida permiso={{ proveedor: ["read"] }}>
+                <Proveedores />
+              </RutaProtegida>
+            }
+          />
+          {/*
+            El permiso es `movimiento: ["read"]` y no uno de proveedor: es el
+            que exige la ruta del backend, y lo tienen los tres roles. La
+            historia dice "como gerente", pero esconderla por rol le sacaría la
+            pantalla a un empleado que el backend sí deja entrar (HU-21).
+          */}
+          <Route
+            path="/proveedores/:id/compras"
+            element={
+              <RutaProtegida permiso={{ movimiento: ["read"] }}>
+                <HistorialComprasProveedor />
+              </RutaProtegida>
+            }
+          />
+          {/*
+            Provisoria (HU-25): hoy la pantalla solo tiene el reporte PDF, que
+            exige `reporte:generar`. Cuando lleguen los KPIs (HU-22/23), revisar
+            este permiso si el empleado también tiene que ver la página.
+          */}
+          <Route
+            path="/reportes"
+            element={
+              <RutaProtegida
+                permiso={{ reporte: ["generar"] }}
+                mensajeSinPermiso="Tu rol no puede generar reportes. Pedíselo al propietario o al gerente del comercio."
+              >
+                <Reportes />
+              </RutaProtegida>
+            }
+          />
+          <Route
             path="/productos/:id"
             element={
               <RutaProtegida>
@@ -141,6 +183,11 @@ export default function App() {
         sesión iniciada; eso lo decide el propio componente.
       */}
       <Asistente />
+      {/*
+        También fuera de <Routes> (HU-18): tocar un aviso de reposición con la
+        app abierta lleva al producto desde cualquier pantalla.
+      */}
+      <AperturasDesdeAvisos />
     </BrowserRouter>
   );
 }
