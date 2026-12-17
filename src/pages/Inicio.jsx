@@ -247,7 +247,8 @@ export default function Inicio() {
               Preguntale al asistente qué reponer hoy
             </span>
             <span className="block text-sm opacity-90">
-              Te responde con los datos de tu stock y tus movimientos
+              Te responde con los datos de tu stock, tus movimientos y tus
+              proveedores
             </span>
           </span>
           <ChevronRight aria-hidden="true" className="size-6 shrink-0" />
