@@ -144,6 +144,34 @@ describe("Abrir y cerrar", () => {
     ).toBeInTheDocument();
   });
 
+  test("sugiere preguntar por los proveedores (HU-33)", async () => {
+    await abrirPanel();
+
+    expect(
+      screen.getByRole("button", { name: "¿Quiénes son mis proveedores?" }),
+    ).toBeInTheDocument();
+  });
+
+  test("al empleado no le sugiere los indicadores, que no ve", async () => {
+    await abrirPanel();
+
+    expect(
+      screen.queryByRole("button", { name: "¿Qué es lo que más vendo?" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "¿Qué se movió esta semana?" }),
+    ).toBeInTheDocument();
+  });
+
+  test("a quien ve el dashboard le sugiere lo más vendido", async () => {
+    obtenerConfiguracion.mockResolvedValue(configuracionDe("gerente"));
+    await abrirPanel();
+
+    expect(
+      screen.getByRole("button", { name: "¿Qué es lo que más vendo?" }),
+    ).toBeInTheDocument();
+  });
+
   test("la bienvenida propone en vez de dar órdenes", async () => {
     await abrirPanel();
 

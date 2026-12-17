@@ -40,7 +40,7 @@ function AsistenteConSesion() {
   // averiguar los permisos, se ofrece igual. Esconderlo le sacaría el asistente
   // a quien sí puede usarlo; mostrarlo de más termina en un 403 del backend,
   // que es la autoridad y además lo explica.
-  const { puedeSalvoQueFalle, resuelto } = usePermisos();
+  const { puede, puedeSalvoQueFalle, resuelto } = usePermisos();
 
   // `resuelto` y no `!cargando`: así el botón no aparece y desaparece un
   // instante después para un rol sin permiso.
@@ -48,21 +48,32 @@ function AsistenteConSesion() {
     return null;
   }
 
-  return <PanelDelAsistente />;
+  // `puede` y no `puedeSalvoQueFalle`: es solo una sugerencia, y ofrecerle los
+  // indicadores a quien no los ve termina en "no tenés acceso" (HU-33).
+  return (
+    <PanelDelAsistente sugerencias={sugerenciasPara(puede("kpi", "read"))} />
+  );
 }
 
 /**
  * Ejemplos para el panel vacío. Son las preguntas que hoy se pueden contestar
- * con datos (stock, reposición, movimientos), así la primera experiencia no
- * es un "todavía no puedo consultar eso".
+ * con datos (stock, reposición, movimientos, proveedores), así la primera
+ * experiencia no es un "todavía no puedo consultar eso".
+ *
+ * Los indicadores (HU-33) solo se sugieren a quien ve el dashboard: el backend
+ * se los niega al resto, y una sugerencia que contesta "no tenés acceso" es
+ * peor que no sugerirla.
  */
-const SUGERENCIAS = [
-  "¿Qué productos tengo que reponer?",
-  "¿Cómo viene el día?",
-  "¿Qué se movió esta semana?",
-];
+function sugerenciasPara(veIndicadores) {
+  return [
+    "¿Qué productos tengo que reponer?",
+    "¿Cómo viene el día?",
+    "¿Quiénes son mis proveedores?",
+    veIndicadores ? "¿Qué es lo que más vendo?" : "¿Qué se movió esta semana?",
+  ];
+}
 
-function PanelDelAsistente() {
+function PanelDelAsistente({ sugerencias }) {
   const [abierto, setAbierto] = useState(false);
   const [turnos, setTurnos] = useState([]);
   const [texto, setTexto] = useState("");
@@ -224,7 +235,11 @@ function PanelDelAsistente() {
 
           <div className="flex-1 overflow-y-auto px-4 py-3">
             {turnos.length === 0 ? (
-              <Bienvenida alElegir={preguntar} deshabilitado={enviando} />
+              <Bienvenida
+                sugerencias={sugerencias}
+                alElegir={preguntar}
+                deshabilitado={enviando}
+              />
             ) : (
               // `aria-live` en la lista: cuando llega una respuesta, quien usa
               // lector de pantalla se entera sin tener que ir a buscarla.
@@ -321,7 +336,7 @@ function PanelDelAsistente() {
   );
 }
 
-function Bienvenida({ alElegir, deshabilitado }) {
+function Bienvenida({ sugerencias, alElegir, deshabilitado }) {
   return (
     <div className="text-sm text-(--color-texto)">
       {/*
@@ -330,12 +345,12 @@ function Bienvenida({ alElegir, deshabilitado }) {
         el Backend).
       */}
       <p>
-        Podés preguntarme sobre tu stock y tus movimientos, como se lo
-        preguntarías a alguien del negocio.
+        Podés preguntarme sobre tu stock, tus movimientos y tus proveedores,
+        como se lo preguntarías a alguien del negocio.
       </p>
       <p className="mt-3 font-semibold">Algunas preguntas para empezar:</p>
       <ul className="mt-2 flex flex-col gap-2">
-        {SUGERENCIAS.map((sugerencia) => (
+        {sugerencias.map((sugerencia) => (
           <li key={sugerencia}>
             <button
               type="button"
@@ -379,8 +394,12 @@ function Turno({ turno, alReintentar }) {
                      px-3 py-2 text-sm text-(--color-texto)"
         >
           <span className="sr-only">Asistente: </span>
-          {/* `whitespace-pre-line`: el modelo arma listas con saltos de línea. */}
-          <p className="whitespace-pre-line">{turno.respuesta}</p>
+          {/* `whitespace-pre-line`: el modelo arma listas con saltos de línea.
+              `wrap-break-word`: un correo de proveedor (HU-33) es una sola
+              "palabra" larga y, sin esto, en un celular se sale del globo. */}
+          <p className="whitespace-pre-line wrap-break-word">
+            {turno.respuesta}
+          </p>
           {turno.modo === MODO.LIMITADO && (
             // HU-28: la persona tiene que saber que esta respuesta es más
             // pobre que la normal, y que no es culpa de su pregunta.
