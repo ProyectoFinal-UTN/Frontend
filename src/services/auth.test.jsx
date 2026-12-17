@@ -117,6 +117,33 @@ describe("registrar", () => {
     expect(llamadas.some((r) => r.includes("sign-up"))).toBe(true);
     expect(llamadas.some((r) => r.includes("get-session"))).toBe(true);
   });
+
+  test("explica que el correo todavía no está habilitado (T-27)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              code: "REGISTRO_NO_HABILITADO",
+              message: "Este correo todavía no está habilitado.",
+            }),
+            { status: 403, headers: { "Content-Type": "application/json" } },
+          ),
+      ),
+    );
+
+    const { registrar } = await import("./auth");
+
+    const resultado = await registrar({
+      correo: "ana@kiosco.com",
+      password: "unaClaveSegura",
+    });
+
+    expect(resultado.ok).toBe(false);
+    expect(resultado.error).toMatch(/todavía no está habilitado/i);
+    expect(resultado.error).toMatch(/pedinos el acceso/i);
+  });
 });
 
 describe("cerrarSesion", () => {
