@@ -74,6 +74,16 @@ function traducirError(error) {
     return "Ese correo ya está registrado. Probá iniciar sesión.";
   }
 
+  // T-27: en producción solo se registra un correo habilitado o alguien con
+  // una invitación vigente. Quien llega acá no hizo nada mal, así que el
+  // mensaje le dice qué hacer y no le habla de "error".
+  if (error.code === "REGISTRO_NO_HABILITADO") {
+    return (
+      "Por ahora sumamos comercios de a uno, y este correo todavía no está " +
+      "habilitado. Pedinos el acceso y te avisamos cuando puedas registrarte."
+    );
+  }
+
   if (error.code === "INVALID_EMAIL_OR_PASSWORD") {
     return "El correo o la contraseña no son correctos.";
   }
