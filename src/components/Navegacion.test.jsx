@@ -187,6 +187,17 @@ describe("Dónde estás", () => {
     );
   });
 
+  test("la operación de varios productos marca «Registrar movimiento» (HU-34)", async () => {
+    renderizar("/movimientos/varios");
+
+    expect(
+      await screen.findByTestId("acceso-registrar-movimiento"),
+    ).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("acceso-historial")).not.toHaveAttribute(
+      "aria-current",
+    );
+  });
+
   test("el detalle de un producto marca Productos", async () => {
     renderizar("/productos/abc-123");
 

@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  RENGLONES_MAXIMOS,
   SENTIDOS,
   TIPOS_MOVIMIENTO,
+  TIPOS_OPERACION,
   TIPO_CON_SENTIDO,
   TIPOS_HISTORIAL,
   etiquetaDeTipo,
@@ -9,6 +11,7 @@ import {
   inicioDelDia,
   obtenerHistorial,
   registrarMovimiento,
+  registrarOperacion,
 } from "./movimientos";
 import { apiFetch } from "./api";
 
@@ -81,6 +84,127 @@ describe("registrarMovimiento", () => {
     await expect(registrarMovimiento(VENTA)).rejects.toMatchObject({
       status: 409,
     });
+  });
+});
+
+describe("registrarOperacion (HU-34)", () => {
+  /** El body del último pedido, ya parseado. */
+  function cuerpoEnviado() {
+    return JSON.parse(apiFetch.mock.calls.at(-1)[1].body);
+  }
+
+  test("postea a /movimientos/operaciones", async () => {
+    apiFetch.mockResolvedValueOnce({ renglones: [] });
+
+    await registrarOperacion({
+      tipo: "venta",
+      renglones: [{ productoId: "p1", cantidad: 2, ubicacionId: "u1" }],
+    });
+
+    expect(apiFetch).toHaveBeenCalledWith("/movimientos/operaciones", {
+      method: "POST",
+      body: expect.any(String),
+    });
+    expect(cuerpoEnviado()).toEqual({
+      tipo: "venta",
+      renglones: [{ productoId: "p1", cantidad: 2, ubicacionId: "u1" }],
+    });
+  });
+
+  test("manda la cantidad como número aunque llegue como texto", async () => {
+    apiFetch.mockResolvedValueOnce({});
+
+    await registrarOperacion({
+      tipo: "venta",
+      renglones: [{ productoId: "p1", cantidad: "2" }],
+    });
+
+    expect(cuerpoEnviado().renglones[0].cantidad).toBe(2);
+  });
+
+  test("respeta el orden de los renglones", async () => {
+    apiFetch.mockResolvedValueOnce({});
+
+    await registrarOperacion({
+      tipo: "compra",
+      renglones: [
+        { productoId: "p2", cantidad: "1" },
+        { productoId: "p1", cantidad: "5" },
+        { productoId: "p2", cantidad: "3" },
+      ],
+    });
+
+    expect(cuerpoEnviado().renglones.map((r) => r.productoId)).toEqual([
+      "p2",
+      "p1",
+      "p2",
+    ]);
+  });
+
+  test("no manda una ubicación vacía: con una sola la resuelve el backend", async () => {
+    apiFetch.mockResolvedValueOnce({});
+
+    await registrarOperacion({
+      tipo: "venta",
+      renglones: [{ productoId: "p1", cantidad: "1", ubicacionId: "" }],
+    });
+
+    expect(cuerpoEnviado().renglones[0]).not.toHaveProperty("ubicacionId");
+  });
+
+  test("en una venta nunca manda proveedor: el backend responde 400", async () => {
+    apiFetch.mockResolvedValueOnce({});
+
+    await registrarOperacion({
+      tipo: "venta",
+      proveedorId: "prov1",
+      renglones: [{ productoId: "p1", cantidad: "1" }],
+    });
+
+    expect(cuerpoEnviado()).not.toHaveProperty("proveedorId");
+  });
+
+  test("en una compra sin proveedor no lo manda (un \"\" sería un 400)", async () => {
+    apiFetch.mockResolvedValueOnce({});
+
+    await registrarOperacion({
+      tipo: "compra",
+      proveedorId: "",
+      renglones: [{ productoId: "p1", cantidad: "1" }],
+    });
+
+    expect(cuerpoEnviado()).not.toHaveProperty("proveedorId");
+  });
+
+  test("en una compra con proveedor lo manda", async () => {
+    apiFetch.mockResolvedValueOnce({});
+
+    await registrarOperacion({
+      tipo: "compra",
+      proveedorId: "prov1",
+      renglones: [{ productoId: "p1", cantidad: "1" }],
+    });
+
+    expect(cuerpoEnviado().proveedorId).toBe("prov1");
+  });
+
+  test("relanza el error con su renglón para que la pantalla marque cuál", async () => {
+    const error = new Error("Stock insuficiente");
+    error.status = 409;
+    error.renglon = 0;
+    apiFetch.mockRejectedValueOnce(error);
+
+    await expect(
+      registrarOperacion({
+        tipo: "venta",
+        renglones: [{ productoId: "p1", cantidad: "9" }],
+      }),
+    ).rejects.toMatchObject({ status: 409, renglon: 0 });
+  });
+
+  test("ofrece solo venta y compra", () => {
+    expect(TIPOS_OPERACION.map(({ valor }) => valor)).toEqual(["venta", "compra"]);
+    expect(RENGLONES_MAXIMOS).toBe(100);
   });
 });
 

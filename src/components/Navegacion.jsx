@@ -69,10 +69,17 @@ const CLASE_ITEM_INACTIVO =
 /**
  * Si `ruta` es la pantalla actual. `exacta` para las que tienen subpantallas
  * propias en el menú; `excepto`, para las subpantallas que tienen su propio
- * acceso (`/productos/escanear` no marca también a Productos).
+ * acceso (`/productos/escanear` no marca también a Productos); `tambien`, para
+ * las pantallas sin acceso propio que son parte de otra (la operación de
+ * varios productos de HU-34 se marca como «Registrar movimiento»).
  */
-function estaActiva(pathname, ruta, { exacta = false, excepto = [] } = {}) {
+function estaActiva(
+  pathname,
+  ruta,
+  { exacta = false, excepto = [], tambien = [] } = {},
+) {
   if (excepto.includes(pathname)) return false;
+  if (tambien.includes(pathname)) return true;
   if (exacta) return pathname === ruta;
   return pathname === ruta || pathname.startsWith(`${ruta}/`);
 }
@@ -87,8 +94,8 @@ function estaActiva(pathname, ruta, { exacta = false, excepto = [] } = {}) {
  * la barra de celular (ícono arriba, texto chico); los del panel "Más" van en
  * fila, como en la sidebar.
  */
-function Acceso({ pathname, a, etiqueta, corta, icono: Icono, testId, exacta, excepto, enBarra }) {
-  const activa = estaActiva(pathname, a, { exacta, excepto });
+function Acceso({ pathname, a, etiqueta, corta, icono: Icono, testId, exacta, excepto, tambien, enBarra }) {
+  const activa = estaActiva(pathname, a, { exacta, excepto, tambien });
 
   return (
     <Link
@@ -180,6 +187,7 @@ export default function Navegacion() {
             testId="acceso-registrar-movimiento"
             enBarra
             exacta
+            tambien={["/movimientos/varios"]}
           />
         )}
 

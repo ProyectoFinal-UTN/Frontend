@@ -101,6 +101,13 @@ function errorDeRespuesta(response, datos) {
   // clasifica y nada más: `api.js` no navega ni cierra sesión, porque un
   // service que conozca React Router rompe la regla de capas del repo.
   error.tipo = clasificar(error);
+  // En una operación de varios productos (HU-34) el backend dice en qué
+  // renglón falló, contando desde 0. `Number.isInteger` y no un `if
+  // (datos.renglon)`: el 0 es el primer renglón, y para JavaScript es "falso".
+  // Si no viene —o viene algo que no es un entero— el error no lo lleva.
+  if (Number.isInteger(datos?.renglon)) {
+    error.renglon = datos.renglon;
+  }
   return error;
 }
 

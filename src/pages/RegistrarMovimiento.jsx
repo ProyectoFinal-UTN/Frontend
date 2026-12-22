@@ -648,6 +648,17 @@ export default function RegistrarMovimiento() {
         <p className="mt-2 text-(--color-texto-apagado)">
           Cargá lo que entró o salió y el stock se actualiza solo.
         </p>
+        {/*
+          La operación de varios productos (HU-34). El texto no puede contener
+          «Registrar movimiento»: el E2E de Infraestructura busca ese link por
+          nombre sin coincidencia exacta y encontraría dos.
+        */}
+        <Link
+          to="/movimientos/varios"
+          className="mt-3 inline-block text-sm font-bold text-(--color-primario) underline"
+        >
+          ¿Son varios productos? Cargalos juntos →
+        </Link>
       </header>
 
       {cargando && <p className="text-(--color-texto-apagado)">Cargando datos…</p>}
