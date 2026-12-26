@@ -12,6 +12,7 @@ import ImportarProductos from "./pages/ImportarProductos";
 import Inicio from "./pages/Inicio";
 import Invitacion from "./pages/Invitacion";
 import Login from "./pages/Login";
+import OperacionVariosProductos from "./pages/OperacionVariosProductos";
 import Productos from "./pages/Productos";
 import Proveedores from "./pages/Proveedores";
 import Recuperar from "./pages/Recuperar";
@@ -109,6 +110,20 @@ export default function App() {
             element={
               <RutaProtegida permiso={{ movimiento: ["create"] }}>
                 <RegistrarMovimiento />
+              </RutaProtegida>
+            }
+          />
+          {/*
+            Venta o compra de varios productos (HU-34). Mismo permiso que el
+            movimiento suelto: es lo que exige `POST /api/movimientos/operaciones`.
+            Se entra desde «Registrar movimiento», y HU-35/HU-36 navegan acá con
+            los renglones precargados en el `state`.
+          */}
+          <Route
+            path="/movimientos/varios"
+            element={
+              <RutaProtegida permiso={{ movimiento: ["create"] }}>
+                <OperacionVariosProductos />
               </RutaProtegida>
             }
           />

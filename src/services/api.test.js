@@ -89,6 +89,50 @@ describe("errores", () => {
   });
 });
 
+describe("renglón que falló (HU-34)", () => {
+  /** Lo que lanza `apiFetch` ante una respuesta de error con ese cuerpo. */
+  async function errorCon(cuerpo, status = 409) {
+    fetch.mockResolvedValue(respuesta(cuerpo, { ok: false, status }));
+    return apiFetch("/movimientos/operaciones", { method: "POST" }).catch(
+      (fallo) => fallo,
+    );
+  }
+
+  test("conserva el renglón 0: es el primero, no la ausencia de renglón", async () => {
+    const fallo = await errorCon({ error: "Stock insuficiente", renglon: 0 });
+
+    expect(fallo.renglon).toBe(0);
+  });
+
+  test("conserva cualquier otro renglón", async () => {
+    const fallo = await errorCon({ error: "El producto no existe", renglon: 3 }, 404);
+
+    expect(fallo.renglon).toBe(3);
+  });
+
+  test("sin renglón en la respuesta, el error no lo lleva", async () => {
+    const fallo = await errorCon({ error: "El tipo debe ser venta o compra" }, 400);
+
+    expect(fallo).not.toHaveProperty("renglon");
+  });
+
+  test("un renglón que no es un entero se ignora", async () => {
+    const fallo = await errorCon({ error: "Algo", renglon: "1" }, 400);
+
+    expect(fallo).not.toHaveProperty("renglon");
+  });
+
+  test("el resto del error no cambia", async () => {
+    const fallo = await errorCon({ error: "Stock insuficiente", renglon: 2 });
+
+    expect(fallo).toMatchObject({
+      message: "Stock insuficiente",
+      status: 409,
+      tipo: "general",
+    });
+  });
+});
+
 /* ---------------------------------------------------------------------------
  * apiDescargar (HU-25): respuestas que son un archivo y no JSON
  * ------------------------------------------------------------------------- */

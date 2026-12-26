@@ -719,3 +719,24 @@ describe("Motivo del ajuste y la merma", () => {
     });
   });
 });
+
+describe("Acceso a la operación de varios productos (HU-34)", () => {
+  test("ofrece cargar varios productos juntos", async () => {
+    renderizar();
+
+    expect(
+      await screen.findByRole("link", { name: /varios productos/i }),
+    ).toHaveAttribute("href", "/movimientos/varios");
+  });
+
+  test("el enlace no se llama «Registrar movimiento»: el E2E busca ese nombre", async () => {
+    renderizar();
+    await screen.findByLabelText("Producto");
+
+    // Playwright compara el nombre por coincidencia parcial: un enlace que lo
+    // contuviera haría que el E2E de Infraestructura encuentre dos.
+    expect(
+      screen.queryAllByRole("link", { name: /registrar movimiento/i }),
+    ).toHaveLength(0);
+  });
+});

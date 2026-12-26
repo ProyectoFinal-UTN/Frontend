@@ -97,6 +97,72 @@ export function registrarMovimiento(datos) {
 }
 
 /* ---------------------------------------------------------------------------
+ * Operación de varios productos (HU-34)
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Los dos tipos que acepta una operación de varios productos. Merma y ajuste
+ * no están: exigen un motivo por renglón (HU-15) y el endpoint los rechaza.
+ */
+export const TIPOS_OPERACION = [
+  { valor: "venta", etiqueta: "Venta — sale mercadería" },
+  { valor: "compra", etiqueta: "Compra — entra mercadería" },
+];
+
+/** Tope de renglones por operación. Espeja `RENGLONES_MAXIMOS` del backend. */
+export const RENGLONES_MAXIMOS = 100;
+
+/**
+ * Registra una venta o una compra de varios productos en una sola transacción
+ * del lado del backend: se registran todos los renglones o ninguno.
+ *
+ * Recibe los datos como los tiene la pantalla —cantidades en texto, campos
+ * vacíos como `""`— y los deja como los exige el contrato. Es acá y no en la
+ * página porque las trampas son del endpoint, no de la pantalla:
+ *
+ * - `cantidad` viaja como número: el backend rechaza `"2"` con un 400.
+ * - `ubicacionId` vacía no viaja: con una sola ubicación la resuelve el
+ *   backend, y un `""` respondería 404.
+ * - `proveedorId` solo viaja en una compra y si se eligió uno: en una venta
+ *   cualquier proveedor es un 400, y `""` como "sin proveedor" también.
+ *
+ * Nunca manda `comercioId` ni el usuario: salen de la sesión.
+ *
+ * **No es idempotente**: mandarlo dos veces registra dos operaciones. Frenar
+ * el doble envío es cosa de quien llama.
+ *
+ * Errores: `{ error, renglon }`, que `apiFetch` convierte en un Error con
+ * `message`, `status` y —si falló un renglón— `renglon`, contando desde 0.
+ * Sin `renglon` el error es de la operación entera.
+ *
+ * @param {{ tipo: string, proveedorId?: string,
+ *   renglones: Array<{ productoId: string, cantidad: string|number,
+ *   ubicacionId?: string }> }} datos
+ * @returns `{ renglones: [{ movimiento, stock }] }` en el mismo orden en que se
+ *   mandaron. `stock.cantidad` es el saldo de esa ubicación después de ese
+ *   renglón. No trae alertas: esas se leen de `GET /api/alertas`.
+ */
+export function registrarOperacion({ tipo, proveedorId, renglones }) {
+  const cuerpo = {
+    tipo,
+    renglones: renglones.map(({ productoId, cantidad, ubicacionId }) => ({
+      productoId,
+      cantidad: Number(cantidad),
+      ...(ubicacionId ? { ubicacionId } : {}),
+    })),
+  };
+
+  if (tipo === "compra" && proveedorId) {
+    cuerpo.proveedorId = proveedorId;
+  }
+
+  return apiFetch("/movimientos/operaciones", {
+    method: "POST",
+    body: JSON.stringify(cuerpo),
+  });
+}
+
+/* ---------------------------------------------------------------------------
  * Historial de movimientos (HU-14)
  * ------------------------------------------------------------------------- */
 
